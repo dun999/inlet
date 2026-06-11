@@ -1,0 +1,16 @@
+{
+  "name": "wc2026-memwal-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "World Cup 2026 prediction agent with persistent memory on Walrus Memory (MemWal).",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node --env-file=.env server.mjs",
+    "start:bare": "node server.mjs"
+  },
+  "dependencies": {
+    "@mysten-incubation/memwal": "^0.0.7",
+    "express": "^4.19.2"
+  }
+}

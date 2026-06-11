@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>World Cup 2026 — Prediction Agent</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --panel: #ffffff;
+    --text: #1b1f24;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --accent: #1f6feb;
+    --walrus: #0f7b6c;
+    --walrus-bg: #e7f4f1;
+    --danger: #b42318;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    line-height: 1.5;
+  }
+  header {
+    padding: 18px 22px;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+  }
+  header h1 { margin: 0; font-size: 19px; font-weight: 650; }
+  header p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+  header .net {
+    display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px;
+    background: var(--walrus-bg); color: var(--walrus); font-size: 12px; font-weight: 600;
+  }
+  main { max-width: 1080px; margin: 0 auto; padding: 20px; }
+
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 12px; color: var(--muted); font-weight: 600; }
+  input[type=text], input[type=password] {
+    padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 14px; background: #fff; min-width: 200px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    padding: 9px 15px; border: 0; border-radius: 8px; background: var(--accent);
+    color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.ghost { background: #eef1f5; color: var(--text); }
+  button.tiny { padding: 4px 9px; font-size: 12px; }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+
+  #connect { padding: 18px; }
+  #connect .hint { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+  #status { margin-top: 10px; font-size: 13px; min-height: 18px; }
+  #status.err { color: var(--danger); }
+  #status.ok { color: var(--walrus); }
+
+  #app { display: none; grid-template-columns: 1.4fr 1fr; gap: 20px; }
+  @media (max-width: 820px) { #app { grid-template-columns: 1fr; } }
+
+  .who { font-size: 13px; color: var(--muted); }
+  .who b { color: var(--text); }
+  .idchip { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+  .colhead { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .colhead h2 { margin: 0; font-size: 14px; font-weight: 650; }
+
+  #messages { padding: 14px; height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+  .msg { padding-left: 12px; border-left: 3px solid var(--border); }
+  .msg .label { font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+  .msg .body { margin-top: 2px; white-space: pre-wrap; }
+  .msg.user { border-left-color: var(--accent); }
+  .msg.agent { border-left-color: var(--walrus); }
+  .msg.error { border-left-color: var(--danger); }
+  .msg.error .body { color: var(--danger); }
+
+  .recalled { margin-top: 8px; padding: 8px 10px; background: var(--walrus-bg); border-radius: 8px; font-size: 13px; }
+  .recalled .t { color: var(--walrus); font-weight: 600; margin-bottom: 4px; }
+  .recalled ul { margin: 0; padding-left: 18px; }
+  .saved { margin-top: 6px; font-size: 12px; color: var(--walrus); }
+
+  .composer { display: flex; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--border); }
+  .composer input { flex: 1; }
+
+  #memlist { padding: 8px 14px 14px; max-height: 56vh; overflow-y: auto; }
+  .mem { padding: 11px 0; border-bottom: 1px solid var(--border); }
+  .mem:last-child { border-bottom: 0; }
+  .mem .claim { font-size: 14px; }
+  .mem .meta { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 5px; }
+  .tag { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #eef1f5; color: var(--muted); }
+  .blob { font-family: var(--mono); font-size: 12px; color: var(--walrus); background: var(--walrus-bg); padding: 1px 7px; border-radius: 6px; }
+  .vstate { font-size: 12px; }
+  .vstate.ok { color: var(--walrus); font-weight: 600; }
+  .vstate.no { color: var(--danger); }
+  .empty { color: var(--muted); font-size: 13px; padding: 14px; }
+  .spin { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<header>
+  <h1>World Cup 2026 — Prediction Agent <span class="net">memory on Walrus</span></h1>
+  <p>The agent remembers your opinions and predictions across sessions. Every memory is stored as a Walrus blob.</p>
+</header>
+
+<main>
+  <!-- Connect -->
+  <section id="connect" class="panel">
+    <p class="hint">Enter a name to keep your memory across sessions, and your API token to connect.</p>
+    <div class="row">
+      <div class="field">
+        <label for="handle">Your name</label>
+        <input id="handle" type="text" placeholder="e.g. sam" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="token">API token</label>
+        <input id="token" type="password" placeholder="bearer token" autocomplete="off" />
+      </div>
+      <div class="field">
+        <label for="base">Backend URL (optional)</label>
+        <input id="base" type="text" placeholder="same origin" autocomplete="off" />
+      </div>
+      <button id="connectBtn">Connect</button>
+    </div>
+    <div id="status"></div>
+  </section>
+
+  <!-- App -->
+  <section id="app">
+    <div class="panel" style="display:flex; flex-direction:column;">
+      <div class="colhead">
+        <h2>Conversation</h2>
+        <span style="display:flex; align-items:center; gap:10px;">
+          <span class="who" id="who"></span>
+          <button class="ghost tiny" id="switchBtn" title="Use a different name">Switch user</button>
+        </span>
+      </div>
+      <div id="messages"></div>
+      <div class="composer">
+        <input id="message" type="text" placeholder="Make a prediction or ask about a team…" autocomplete="off" />
+        <button id="sendBtn">Send</button>
+      </div>
+    </div>
+
+    <div class="panel" style="display:flex; flex-direction:column;">
+      <div class="colhead">
+        <h2>What I remember about you</h2>
+        <button class="ghost tiny" id="refreshBtn">Refresh</button>
+      </div>
+      <div id="memlist"><div class="empty">No memories loaded yet.</div></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const S = {
+  base: localStorage.getItem('wm_base') || '',
+  token: localStorage.getItem('wm_token') || '',
+  handle: localStorage.getItem('wm_handle') || '',
+  userId: localStorage.getItem('wm_user_id') || '',
+  history: [],
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; };
+const shortId = (s) => !s ? '' : (s.length > 12 ? s.slice(0, 10) + '…' : s);
+
+async function api(path, body) {
+  const res = await fetch((S.base || '') + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'authorization': 'Bearer ' + S.token },
+    body: JSON.stringify(body || {}),
+  });
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (_) { data = { error: text }; }
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function setStatus(msg, kind) {
+  const s = $('status');
+  s.textContent = msg || '';
+  s.className = kind || '';
+}
+
+function showApp() {
+  $('connect').style.display = 'none';
+  $('app').style.display = 'grid';
+  $('who').innerHTML = 'as <b>' + esc(S.handle || 'anonymous') + '</b> · <span class="idchip">' + esc(shortId(S.userId)) + '</span>';
+}
+
+async function connect() {
+  S.handle = $('handle').value.trim();
+  S.token = $('token').value.trim();
+  S.base = $('base').value.trim();
+  if (!S.token) { setStatus('An API token is required.', 'err'); return; }
+  setStatus('Connecting…');
+  try {
+    const u = await api('/users', { external_ref: S.handle || null });
+    S.userId = u.id;
+    localStorage.setItem('wm_base', S.base);
+    localStorage.setItem('wm_token', S.token);
+    localStorage.setItem('wm_handle', S.handle);
+    localStorage.setItem('wm_user_id', S.userId);
+    setStatus('Connected.', 'ok');
+    showApp();
+    await refreshMemory();
+  } catch (e) {
+    setStatus('Could not connect: ' + e.message, 'err');
+  }
+}
+
+function addMessage(role, text) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg ' + role;
+  const label = role === 'user' ? 'You' : (role === 'error' ? 'Error' : 'Agent');
+  wrap.innerHTML = '<div class="label">' + label + '</div><div class="body">' + esc(text) + '</div>';
+  $('messages').appendChild(wrap);
+  $('messages').scrollTop = $('messages').scrollHeight;
+  return wrap;
+}
+
+function renderRecalled(node, memories) {
+  if (!memories || !memories.length) return;
+  const box = document.createElement('div');
+  box.className = 'recalled';
+  let html = '<div class="t">Recalled from memory</div><ul>';
+  for (const m of memories) {
+    html += '<li>' + esc(m.claim);
+    if (m.walrus_blob_id) html += ' <span class="blob">' + esc(shortId(m.walrus_blob_id)) + '</span>';
+    html += '</li>';
+  }
+  html += '</ul>';
+  box.innerHTML = html;
+  node.appendChild(box);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+
+async function send() {
+  const input = $('message');
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  $('sendBtn').disabled = true;
+  addMessage('user', text);
+  S.history.push({ role: 'user', content: text });
+
+  const pending = addMessage('agent', '');
+  pending.querySelector('.body').innerHTML = '<span class="spin">thinking…</span>';
+
+  try {
+    const out = await api('/agent/chat', {
+      user_id: S.userId,
+      message: text,
+      history: S.history.slice(-12),
+    });
+    pending.querySelector('.body').textContent = out.reply;
+    S.history.push({ role: 'assistant', content: out.reply });
+    renderRecalled(pending, out.memories_used);
+    if (out.stored_walrus_blob_id) {
+      const saved = document.createElement('div');
+      saved.className = 'saved';
+      saved.textContent = 'Saved to Walrus · ' + shortId(out.stored_walrus_blob_id);
+      pending.appendChild(saved);
+    }
+    await refreshMemory();
+  } catch (e) {
+    pending.className = 'msg error';
+    pending.querySelector('.label').textContent = 'Error';
+    pending.querySelector('.body').textContent = e.message;
+  } finally {
+    $('sendBtn').disabled = false;
+    input.focus();
+  }
+}
+
+async function refreshMemory() {
+  try {
+    const out = await api('/memories/list', { user_id: S.userId, limit: 50 });
+    const list = $('memlist');
+    if (!out.memories || !out.memories.length) {
+      list.innerHTML = '<div class="empty">Nothing remembered yet. Tell the agent something.</div>';
+      return;
+    }
+    list.innerHTML = '';
+    for (const m of out.memories) {
+      const div = document.createElement('div');
+      div.className = 'mem';
+      let html = '<div class="claim">' + esc(m.claim) + '</div><div class="meta">';
+      html += '<span class="tag">' + esc(m.memory_type) + '</span>';
+      if (m.walrus_blob_id) html += '<span class="blob">' + esc(shortId(m.walrus_blob_id)) + '</span>';
+      html += '<button class="ghost tiny" data-id="' + esc(m.id) + '">Verify on Walrus</button>';
+      html += '<span class="vstate" data-v="' + esc(m.id) + '"></span>';
+      html += '</div>';
+      div.innerHTML = html;
+      list.appendChild(div);
+    }
+    list.querySelectorAll('button[data-id]').forEach((b) => {
+      b.addEventListener('click', () => verifyMemory(b.getAttribute('data-id')));
+    });
+  } catch (e) {
+    $('memlist').innerHTML = '<div class="empty">Could not load memory: ' + esc(e.message) + '</div>';
+  }
+}
+
+async function verifyMemory(id) {
+  const out = document.querySelector('span[data-v="' + id + '"]');
+  if (out) { out.className = 'vstate'; out.textContent = 'checking…'; }
+  try {
+    const r = await api('/memories/verify', { memory_id: id });
+    if (out) {
+      out.className = 'vstate ' + (r.verified ? 'ok' : 'no');
+      out.textContent = r.verified ? '✓ verified on Walrus' : '✗ not verified';
+    }
+  } catch (e) {
+    if (out) { out.className = 'vstate no'; out.textContent = e.message; }
+  }
+}
+
+function switchUser() {
+  S.userId = '';
+  S.handle = '';
+  S.history = [];
+  localStorage.removeItem('wm_user_id');
+  localStorage.removeItem('wm_handle');
+  $('messages').innerHTML = '';
+  $('memlist').innerHTML = '<div class="empty">No memories loaded yet.</div>';
+  $('app').style.display = 'none';
+  $('connect').style.display = 'block';
+  $('handle').value = '';
+  $('handle').focus();
+  setStatus('Switched. Enter a different name to continue.', '');
+}
+
+$('connectBtn').addEventListener('click', connect);
+$('sendBtn').addEventListener('click', send);
+$('refreshBtn').addEventListener('click', refreshMemory);
+$('switchBtn').addEventListener('click', switchUser);
+$('message').addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+$('token').addEventListener('keydown', (e) => { if (e.key === 'Enter') connect(); });
+
+// Prefill from a previous session.
+if (S.handle) $('handle').value = S.handle;
+if (S.token) $('token').value = S.token;
+if (S.base) $('base').value = S.base;
+if (S.token && S.userId) { showApp(); refreshMemory(); }
+</script>
+</body>
+</html>

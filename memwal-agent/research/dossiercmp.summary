@@ -1,0 +1,5 @@
+gemini-2.5-flash-lite          mean   8552ms/turn  faithful undefined  invented undefined  captures_all undefined  record_ok undefined  neutral undefined  absorbed_banter undefined  words undefined
+deepseek-v4-flash              mean   6148ms/turn  faithful false  invented 3  captures_all true  record_ok true  neutral false  absorbed_banter true  words 75
+qwen3-next-80b-a3b-instruct    ERROR fetch failed
+
+DOSSIERCMP_DONE

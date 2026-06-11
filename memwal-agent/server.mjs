@@ -1,0 +1,724 @@
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
+import { MemWal } from '@mysten-incubation/memwal';
+import {
+  runPundit,
+  runPanel,
+  buildDossier,
+  profileNsFor,
+  nsFor,
+  llmChat,
+  buildChatSystemPrompt,
+  summarizeDigest,
+} from './lib.mjs';
+import {
+  RESULTS_NS,
+  syncFixtures,
+  loadFixtures,
+  finishedMatches,
+  todaysFixtures,
+  fixturesBlock,
+  recentResultsBlock,
+  resultText,
+  unseenFinished,
+  markSeen,
+  parseManualResult,
+} from './results.mjs';
+import { settleAll, computeRecord } from './settle.mjs';
+import { selfPredictDue, SELF_NS } from './pundit-self.mjs';
+import { startTelegram } from './telegram.mjs';
+import { tierEnabled, tierRecall, tierWrite } from './memtier.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT || 8787);
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const LOG_FILE = path.join(DATA_DIR, 'memlog.json');
+const SEEN_FILE = path.join(DATA_DIR, 'last-seen.json');
+
+if (!process.env.MEMWAL_ACCOUNT_ID || !process.env.MEMWAL_PRIVATE_KEY) {
+  console.warn('[memwal] MEMWAL_ACCOUNT_ID / MEMWAL_PRIVATE_KEY are not set — memory calls will fail until configured.');
+}
+
+// --- Walrus Memory (MemWal) client. The account id is the on-chain MemWalAccount;
+// the delegate key authorizes this agent to read/write its memories. ---
+function msSince(start) {
+  return Math.round((performance.now() - start) * 100) / 100;
+}
+
+const memwal = MemWal.create({
+  key: process.env.MEMWAL_PRIVATE_KEY,
+  accountId: process.env.MEMWAL_ACCOUNT_ID,
+  serverUrl: process.env.MEMWAL_SERVER_URL || 'https://relayer.memory.walrus.xyz',
+});
+
+// --- Lightweight display mirror of what we've stored. The source of truth is
+// Walrus Memory; this only powers the "what I remember" panel and survives restarts. ---
+fs.mkdirSync(DATA_DIR, { recursive: true });
+let log = {};
+try {
+  log = JSON.parse(fs.readFileSync(LOG_FILE, 'utf8'));
+} catch {
+  log = {};
+}
+function appendLog(ns, entry) {
+  (log[ns] ||= []).unshift(entry);
+  log[ns] = log[ns].slice(0, 500);
+  fs.writeFileSync(LOG_FILE, JSON.stringify(log));
+}
+
+// Last time each user was seen, so the away-digest knows what is "new to them".
+let lastSeen = {};
+try {
+  lastSeen = JSON.parse(fs.readFileSync(SEEN_FILE, 'utf8'));
+} catch {
+  lastSeen = {};
+}
+function touchSeen(ns) {
+  lastSeen[ns] = new Date().toISOString();
+  fs.writeFileSync(SEEN_FILE, JSON.stringify(lastSeen));
+}
+
+// inlet's evolving model of a user (the "dossier") is mirrored under a separate key, newest first,
+// so both the latest and the earliest versions are available for an honest day-one-vs-now view.
+function latestDossier(ns) {
+  return (log['profile:' + ns] || [])[0] || null;
+}
+
+// Persist a clean fact to Walrus in the background and reflect it in the display mirror once it
+// lands. Kept off the reply path so a slow mainnet write (tens of seconds) never delays the answer.
+async function storeMemoryFlow(ns, toStore, at) {
+  // Hot tier gets the memory immediately (recallable on the next turn); the Walrus write
+  // below remains the permanence path and the only one whose failure matters.
+  if (tierEnabled()) tierWrite(ns, toStore, { at }).catch(() => {});
+  try {
+    const r = await memwal.rememberAndWait(toStore, ns, { timeoutMs: 60_000 });
+    appendLog(ns, { text: toStore, blob_id: r?.blob_id || null, id: r?.id || null, at });
+  } catch {
+    appendLog(ns, { text: toStore, blob_id: null, id: null, at, pending: true });
+  }
+}
+
+// Rebuild the dossier from the turn that just happened and store the new version on Walrus. Runs in
+// the background after the reply is already sent, so it adds nothing to user-visible latency. A turn
+// that does not change the model is not stored again, which keeps the version history meaningful.
+async function updateDossierFlow(ns, handle, userMessage, reply, fact) {
+  const prev = latestDossier(ns)?.text || '';
+  let next;
+  try {
+    next = await buildDossier({ prev, userMessage, reply, fact: fact || '' });
+  } catch {
+    return;
+  }
+  if (!next || next.trim() === prev.trim()) return;
+  const at = new Date().toISOString();
+  try {
+    const r = await memwal.rememberAndWait(next, profileNsFor(handle), { timeoutMs: 60_000 });
+    appendLog('profile:' + ns, { text: next, blob_id: r?.blob_id || null, id: r?.id || null, at });
+  } catch {
+    appendLog('profile:' + ns, { text: next, blob_id: null, id: null, at, pending: true });
+  }
+}
+
+// Dossier updates must apply in order: each version builds on the last. Without this, two quick turns
+// race, both read the same prior, and the versions land out of sequence. A per-namespace promise chain
+// serialises them so the model evolves cleanly and the day-one-vs-now ordering stays honest.
+const dossierQueue = {};
+function queueDossierUpdate(ns, handle, userMessage, reply, fact) {
+  const prev = dossierQueue[ns] || Promise.resolve();
+  const next = prev.then(() => updateDossierFlow(ns, handle, userMessage, reply, fact)).catch(() => {});
+  dossierQueue[ns] = next;
+  return next;
+}
+
+// --- Per-IP rate limit on the LLM-backed routes. The interface is public by design
+// (judges and friends walk straight in), so a polite bucket keeps one curl loop from
+// draining the LLM budget or spamming the MemWalAccount. ---
+const BUCKET_CAP = 10;
+const buckets = new Map();
+function rateLimit(req, res, next) {
+  const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const b = buckets.get(ip) || { tokens: BUCKET_CAP, last: now };
+  b.tokens = Math.min(BUCKET_CAP, b.tokens + ((now - b.last) / 60_000) * BUCKET_CAP);
+  b.last = now;
+  if (b.tokens < 1) {
+    buckets.set(ip, b);
+    return res.status(429).json({ error: 'easy — too many requests, give it a few seconds' });
+  }
+  b.tokens -= 1;
+  buckets.set(ip, b);
+  next();
+}
+setInterval(() => {
+  const cutoff = Date.now() - 30 * 60_000;
+  for (const [ip, b] of buckets) if (b.last < cutoff) buckets.delete(ip);
+}, 10 * 60_000).unref();
+
+// ---------------------------------------------------------------------------
+// Read-time memory curation. Walrus blobs are permanent — there is no delete — so a
+// namespace only ever grows, and near-duplicates plus agent-written panel notes slowly
+// crowd distinct user facts out of the recall slots. The fix happens on the read path:
+// over-fetch, then keep the best slots with duplicates collapsed and panel notes
+// capped at one.
+// ---------------------------------------------------------------------------
+const PANEL_NOTE_RE = /^(On (a hot-take|the same) panel|A hot-take panel)/;
+const tokensOf = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]+/g) || []);
+function jaccard(a, b) {
+  let inter = 0;
+  for (const x of a) if (b.has(x)) inter++;
+  const union = a.size + b.size - inter;
+  return union ? inter / union : 0;
+}
+function curateRecall(results, max = 8) {
+  const sorted = [...results].sort((a, b) => (a.distance ?? 1) - (b.distance ?? 1));
+  const kept = [];
+  let panelKept = 0;
+  for (const r of sorted) {
+    if (kept.length >= max) break;
+    if (PANEL_NOTE_RE.test(r.text)) {
+      if (panelKept >= 1) continue;
+    }
+    const toks = tokensOf(r.text);
+    const dupIdx = kept.findIndex((k) => jaccard(toks, k._toks) > 0.6);
+    if (dupIdx >= 0) {
+      // A settled verdict outranks the raw prediction it duplicates — it carries the score.
+      if (/^SETTLED /.test(r.text) && !/^SETTLED /.test(kept[dupIdx].text)) kept[dupIdx] = { ...r, _toks: toks };
+      continue;
+    }
+    if (PANEL_NOTE_RE.test(r.text)) panelKept++;
+    kept.push({ ...r, _toks: toks });
+  }
+  return kept.map(({ _toks, ...r }) => r);
+}
+
+// ---------------------------------------------------------------------------
+// The chat turn, shared by every surface (web UI and Telegram): recall the user's
+// memories AND the shared results feed in parallel, ground the LLM on both, answer,
+// then persist the new fact and rebuild the dossier in the background.
+// ---------------------------------------------------------------------------
+async function chatTurn({ handle, message, history = [] }) {
+  const totalStart = performance.now();
+  const latency = {};
+  const ns = nsFor(handle);
+  const dossier = latestDossier(ns);
+
+  const recallStart = performance.now();
+  // Walrus semantic recall is PRIMARY — benchmarked at only ~19% top-8 overlap, the local
+  // tier's lexical embeddings are no substitute for it. The tier's two jobs are bounded
+  // latency (if the relayer is slow, 429-starved, or down, the turn falls back to the
+  // local index in milliseconds instead of failing) and instant availability of memories
+  // written seconds ago, which the relayer won't index for ~20s.
+  // Just above the relayer's benchmarked p95 (~4s): healthy-slow turns stay on the
+  // semantic path; only genuinely degraded ones fall back.
+  const TIER_DEADLINE_MS = Number(process.env.TIER_DEADLINE_MS || 4_500);
+  let recallResults = null;
+  let resultsRecall = null;
+  let recallSource = 'walrus';
+  const walrusBoth = Promise.all([
+    memwal.recall({ query: message, namespace: ns, limit: 16, maxDistance: 0.85 }),
+    memwal.recall({ query: message, namespace: RESULTS_NS, limit: 4, maxDistance: 0.9 }).catch(() => null),
+  ]);
+  try {
+    const winner = tierEnabled()
+      ? await Promise.race([
+          walrusBoth.then((r) => ({ kind: 'walrus', r })),
+          new Promise((resolve) => setTimeout(() => resolve({ kind: 'deadline' }), TIER_DEADLINE_MS).unref?.()),
+        ])
+      : { kind: 'walrus', r: await walrusBoth };
+    if (winner.kind === 'walrus') {
+      recallResults = winner.r[0]?.results || [];
+      resultsRecall = winner.r[1];
+    }
+  } catch {
+    // fall through to the tier
+  }
+  if (recallResults == null && tierEnabled()) {
+    try {
+      [recallResults, resultsRecall] = await Promise.all([
+        tierRecall(ns, message, 16),
+        tierRecall(RESULTS_NS, message, 4).then((r) => ({ results: r })).catch(() => null),
+      ]);
+      recallSource = 'hot-tier-fallback';
+    } catch {
+      recallResults = null;
+    }
+  }
+  if (recallResults == null) {
+    // No tier (or it failed too): wait out the primary path like before.
+    const [recall, rr] = await walrusBoth;
+    recallResults = recall?.results || [];
+    resultsRecall = rr;
+  }
+  // Availability patch: memories stored in the last few minutes exist on Walrus but are
+  // not yet in the relayer's index. The mirror knows them; surface up to 3 so "tell it,
+  // then immediately ask" works.
+  const FRESH_MS = 3 * 60_000;
+  const have = new Set(recallResults.map((r) => r.text));
+  const fresh = (log[ns] || [])
+    .filter((e) => e.at && Date.now() - Date.parse(e.at) < FRESH_MS && !have.has(e.text))
+    .slice(0, 3)
+    .map((e) => ({ text: e.text, blob_id: e.blob_id || null, at: e.at, distance: 0, fresh: true }));
+  recallResults = [...fresh, ...recallResults];
+  latency.recall_ms = msSince(recallStart);
+  latency.recall_source = recallSource;
+  // The mirror fills what recall can't: blob ids for tier-fallback hits, and the stored-at
+  // date for every hit, so the prompt can cite memories by date ("back on June 12...").
+  const used = curateRecall(recallResults, 8).map((r) => {
+    const m = (log[ns] || []).find((e) => e.text === r.text);
+    return { ...r, blob_id: r.blob_id || m?.blob_id || null, at: r.at || m?.at || null };
+  });
+
+  // Ground truth block: latest finals from the fixtures mirror plus whatever the shared
+  // results namespace recalled for THIS message, deduped on text. Recalled lines must
+  // survive a validity check — Walrus entries are permanent, so any result that ever
+  // landed there by mistake (wrong era, test data) must never reach the prompt.
+  const lines = new Set();
+  for (const l of recentResultsBlock(6).split('\n')) if (l) lines.add(l);
+  const teams = new Set();
+  for (const m of loadFixtures().matches) {
+    teams.add(m.home.toLowerCase());
+    teams.add(m.away.toLowerCase());
+  }
+  const validResult = (t) => {
+    const m = String(t).match(/^RESULT (\d{4}-\d{2}-\d{2}): (.+?) \d+-\d+ (.+?) \(/);
+    if (!m) return false;
+    if (m[1] < '2026-06-01' || m[1] > '2026-08-01') return false;
+    return teams.has(m[2].toLowerCase()) && teams.has(m[3].toLowerCase());
+  };
+  for (const r of resultsRecall?.results || []) if (validResult(r.text)) lines.add(`- ${r.text}`);
+  const resultsBlock = [...lines].join('\n');
+
+  const record = computeRecord(log[ns]);
+  const messages = [
+    {
+      role: 'system',
+      content: buildChatSystemPrompt({
+        memories: used,
+        dossier: dossier?.text || '',
+        resultsBlock,
+        todayBlock: fixturesBlock(),
+        record,
+      }),
+    },
+    ...history.slice(-12),
+    { role: 'user', content: message },
+  ];
+  const llmStart = performance.now();
+  const raw = await llmChat(messages);
+  latency.llm_ms = msSince(llmStart);
+
+  // The model appends one control line: "MEMORY: <clean statement | NONE>" (stored on Walrus,
+  // never shown in chat). The witty/sarcastic callback lives in the reply itself.
+  let reply = raw;
+  let toStore = message; // fallback if the model omits the marker
+
+  const memoryMatch = raw.match(/(^|\n)\s*MEMORY:\s*([\s\S]*)$/i);
+  if (memoryMatch) {
+    reply = raw.slice(0, memoryMatch.index);
+    const ex = (memoryMatch[2] || '').trim();
+    toStore = ex && ex.toUpperCase() !== 'NONE' ? ex : null;
+  }
+  // Defensive cleanup: strip any trailing control artifacts the model may still emit
+  // (a lone "NONE" or a stray "RECALL:" line) so they never leak into the chat bubble.
+  {
+    const cleaned = reply.split('\n');
+    while (cleaned.length) {
+      const last = cleaned[cleaned.length - 1].trim();
+      if (last === '' || last.toUpperCase() === 'NONE' || /^RECALL:/i.test(last)) cleaned.pop();
+      else break;
+    }
+    reply = cleaned.join('\n').trim() || raw.trim();
+  }
+
+  // Answer before we save. The mainnet write is the slow step (tens of seconds), so it must never
+  // be on the reply path; the fact and the dossier rebuild land in the background.
+  const at = new Date().toISOString();
+  if (toStore) storeMemoryFlow(ns, toStore, at).catch(() => {});
+  queueDossierUpdate(ns, handle, message, reply, toStore);
+  touchSeen(ns);
+
+  return {
+    reply,
+    memories_used: used.map((r) => ({ text: r.text, blob_id: r.blob_id, distance: r.distance })),
+    stored: null,
+    store_pending: Boolean(toStore),
+    // Exact timestamp the background write will carry in the mirror, so the UI can link
+    // THIS turn's blob once it lands — not whichever memory happens to be newest.
+    stored_at: toStore ? at : null,
+    dossier_used: dossier ? { text: dossier.text, at: dossier.at } : null,
+    record,
+    latency: { ...latency, total_ms: msSince(totalStart) },
+  };
+}
+
+// What landed for this user since their last visit: settlements, panel ambushes, and the
+// real results that drove them. Computed BEFORE touching last-seen, so it reads honestly.
+async function digestFor(ns, { withSummary = true } = {}) {
+  const since = lastSeen[ns] || null;
+  const hasHistory = (log[ns] || []).length > 0;
+  let items = [];
+  if (since && hasHistory) {
+    const mine = (log[ns] || []).filter((e) => e.at > since && (e.source === 'settlement' || e.source === 'panel'));
+    const world = (log[RESULTS_NS] || []).filter((e) => e.at > since).slice(0, 4);
+    items = [...mine, ...world]
+      .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+      .slice(0, 8)
+      .map((e) => ({ text: e.text, at: e.at, source: e.source || 'memory', verdict: e.verdict || null, blob_id: e.blob_id || null }));
+  }
+  const summary = withSummary && items.length ? await summarizeDigest({ items }) : '';
+  return { since, items, summary, record: computeRecord(log[ns]), today: mapToday() };
+}
+
+// Today's real fixtures in UI shape — also served handle-less so the page can show
+// "what there is to call today" before anyone connects.
+function mapToday() {
+  return todaysFixtures().slice(0, 8).map((m) => ({
+    home: m.home,
+    away: m.away,
+    stage: m.stage,
+    kickoff: m.kickoff,
+    finished: m.finished,
+    hs: m.hs,
+    as: m.as,
+  }));
+}
+
+// ---------------------------------------------------------------------------
+// Results watcher: pull the real feed, write new finals into the shared namespace,
+// then run the settler across every known user. The agents involved (watcher, settler,
+// pundits, chat) never call each other — Walrus Memory is the only meeting point.
+// ---------------------------------------------------------------------------
+async function recordResult(match) {
+  const text = resultText(match);
+  const at = new Date().toISOString();
+  const meta = { id: match.id, date: match.date, home: match.home, away: match.away, hs: match.hs, as: match.as, stage: match.stage };
+  if (tierEnabled()) tierWrite(RESULTS_NS, text, { type: 'match_outcome', at }).catch(() => {});
+  try {
+    const r = await memwal.rememberAndWait(text, RESULTS_NS, { timeoutMs: 60_000 });
+    appendLog(RESULTS_NS, { text, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'result', match: meta });
+  } catch {
+    // Relayer down: keep the loop alive on the mirror; the retry sweep lands it on Walrus later.
+    appendLog(RESULTS_NS, { text, blob_id: null, id: null, at, source: 'result', match: meta, pending: true });
+  }
+  markSeen(match.id);
+  return text;
+}
+
+// --- Write-behind retry: any mirror entry whose Walrus write failed (relayer hiccup,
+// mainnet congestion) is retried until it lands. The reply path never waits for this;
+// it is what keeps "every memory lives on Walrus" true across outages. ---
+function pendingCount() {
+  let n = 0;
+  for (const ns of Object.keys(log)) for (const e of log[ns]) if (e.pending && !e.blob_id) n += 1;
+  return n;
+}
+let retryBusy = false;
+async function retryPendingWrites(budget = 8) {
+  if (retryBusy) return;
+  retryBusy = true;
+  try {
+    let dirty = false;
+    for (const ns of Object.keys(log)) {
+      for (const e of log[ns]) {
+        if (budget <= 0) break;
+        if (!e.pending || e.blob_id || !e.text) continue;
+        budget -= 1;
+        // Mirror keys map to Walrus namespaces 1:1, except dossier mirrors ('profile:<ns>')
+        // which live in the '<ns>-profile' namespace on Walrus.
+        const target = ns.startsWith('profile:') ? (ns.slice(8) + '-profile').slice(0, 64) : ns;
+        try {
+          const r = await memwal.rememberAndWait(e.text, target, { timeoutMs: 60_000 });
+          if (r?.blob_id) {
+            e.blob_id = r.blob_id;
+            e.id = r?.id || null;
+            delete e.pending;
+            dirty = true;
+          }
+        } catch {
+          // Still down — keep it pending for the next sweep.
+        }
+      }
+    }
+    if (dirty) fs.writeFileSync(LOG_FILE, JSON.stringify(log));
+  } finally {
+    retryBusy = false;
+  }
+}
+setTimeout(() => retryPendingWrites().catch(() => {}), 90_000).unref();
+setInterval(() => retryPendingWrites().catch(() => {}), 10 * 60_000).unref();
+
+let pollBusy = false;
+async function pollAndSettle({ force = false } = {}) {
+  if (pollBusy) return { skipped: true };
+  pollBusy = true;
+  try {
+    let matches = [];
+    try {
+      matches = await syncFixtures();
+    } catch (e) {
+      console.warn('[results] fixtures sync failed:', String(e?.message || e));
+      matches = loadFixtures().matches;
+    }
+    // The agent's own pre-kickoff picks land before settlement, so today's predictions
+    // are on the record (and on Walrus) ahead of the matches that will judge them.
+    try {
+      await selfPredictDue({ memwal, log, appendLog });
+    } catch (e) {
+      console.warn('[self-pundit]', String(e?.message || e));
+    }
+    const fresh = unseenFinished(matches);
+    const recorded = [];
+    for (const m of fresh) {
+      try {
+        recorded.push(await recordResult(m));
+      } catch (e) {
+        console.warn('[results] walrus write failed, will retry next poll:', String(e?.message || e));
+      }
+    }
+    let settlements = [];
+    if (recorded.length || force) {
+      const finals = finishedMatches()
+        .sort((a, b) => String(b.kickoff).localeCompare(String(a.kickoff)))
+        .slice(0, 25);
+      // Test/research namespaces hold seeded experiment data — settling them would burn
+      // permanent blobs and panel LLM calls on fake users.
+      settlements = await settleAll({ memwal, log, results: finals, appendLog, queueDossierUpdate, skip: (ns) => TEST_NS.test(ns) });
+    }
+    return { fixtures: matches.length, recorded, settlements };
+  } finally {
+    pollBusy = false;
+  }
+}
+
+const app = express();
+app.use(express.json({ limit: '256kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/health', (_req, res) => res.json({ status: 'ok', pending_walrus_writes: pendingCount() }));
+
+// recall -> LLM (grounded on memory + real results) -> remember the new turn on Walrus Memory.
+app.post('/api/chat', rateLimit, async (req, res) => {
+  try {
+    const { handle, message, history = [] } = req.body || {};
+    if (!handle || !message) return res.status(400).json({ error: 'handle and message are required' });
+    if (nsFor(handle) === SELF_NS) return res.status(400).json({ error: 'that name belongs to the agent itself — pick another' });
+    res.json(await chatTurn({ handle, message, history }));
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// Chronological "what I remember" panel (display mirror of stored memories) + settled record.
+app.post('/api/memories', (req, res) => {
+  const totalStart = performance.now();
+  const { handle } = req.body || {};
+  if (!handle) return res.status(400).json({ error: 'handle is required' });
+  const ns = nsFor(handle);
+  res.json({
+    namespace: ns,
+    memories: (log[ns] || []).slice(0, 100),
+    record: computeRecord(log[ns]),
+    latency: { total_ms: msSince(totalStart) },
+  });
+});
+
+// inlet's evolving model of the user (the "dossier"), with its earliest and latest versions so the
+// UI can show a genuine before/after: inlet on day one vs inlet now. Walrus is the source of truth;
+// this mirror keeps the versions in order for instant display.
+app.post('/api/profile', (req, res) => {
+  const totalStart = performance.now();
+  const { handle } = req.body || {};
+  if (!handle) return res.status(400).json({ error: 'handle is required' });
+  const ns = nsFor(handle);
+  const arr = log['profile:' + ns] || [];
+  res.json({
+    namespace: ns,
+    latest: arr[0] || null,
+    first: arr.length > 1 ? arr[arr.length - 1] : null,
+    count: arr.length,
+    history: arr.slice(0, 20),
+    latency: { total_ms: msSince(totalStart) },
+  });
+});
+
+// Live semantic recall — proves the memory really lives in Walrus Memory, not the mirror.
+app.post('/api/recall', rateLimit, async (req, res) => {
+  const totalStart = performance.now();
+  try {
+    const { handle, query } = req.body || {};
+    if (!handle || !query) return res.status(400).json({ error: 'handle and query are required' });
+    const ns = nsFor(handle);
+    const recallStart = performance.now();
+    const r = await memwal.recall({ query, namespace: ns, limit: 8 });
+    res.json({ results: r?.results || [], total: r?.total, latency: { recall_ms: msSince(recallStart), total_ms: msSince(totalStart) } });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// Hot Take Panel — a second set of agents (The Believer + The Hater) that share this user's
+// namespace as the common source of truth. They read the user's stored predictions and post
+// hot takes, then the panel verdict is written back to the same memory (fire-and-forget) so a
+// later /api/chat recalls it. The agents coordinate only through Walrus, never by direct call.
+app.post('/api/panel', rateLimit, async (req, res) => {
+  const totalStart = performance.now();
+  try {
+    const { handle, agent, believer } = req.body || {};
+    if (!handle) return res.status(400).json({ error: 'handle is required' });
+    if (nsFor(handle) === SELF_NS) return res.status(400).json({ error: 'that name belongs to the agent itself — pick another' });
+    const ns = nsFor(handle);
+    const which = agent === 'hater' ? 'hater' : 'believer';
+
+    const out = await runPundit({ memwal, handle, which, believerText: believer });
+
+    // Coordination: persist this agent's take back to the shared namespace (fire-and-forget)
+    // so the main agent can recall the panel debate on a later turn.
+    if (out.note) {
+      const at = new Date().toISOString();
+      memwal
+        .rememberAndWait(out.note, ns, { timeoutMs: 60_000 })
+        .then((r) => appendLog(ns, { text: out.note, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'panel' }))
+        .catch(() => appendLog(ns, { text: out.note, blob_id: null, id: null, at, source: 'panel', pending: true }));
+    }
+
+    res.json({
+      take: out.take,
+      memories_used: out.memories_used,
+      latency: { total_ms: msSince(totalStart) },
+    });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// "While you were away": settlements, panel ambushes and real results since last visit.
+// The UI calls this on connect; reading it marks the user as seen.
+app.post('/api/digest', rateLimit, async (req, res) => {
+  try {
+    const { handle } = req.body || {};
+    if (!handle) return res.status(400).json({ error: 'handle is required' });
+    const ns = nsFor(handle);
+    const out = await digestFor(ns);
+    touchSeen(ns);
+    res.json(out);
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// Global standings: settled records across every user of the agent. The come-back-tomorrow loop.
+// Internal test/research namespaces are hidden — they are not players.
+const TEST_NS = /^(deploytest|paneltest|ablation|research|demo|diag|verify|quality-test|settletest|judgetest|ratelimit|probe)/;
+function leaderboardRows() {
+  const rows = [];
+  for (const ns of Object.keys(log)) {
+    if (ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || TEST_NS.test(ns)) continue;
+    const entries = log[ns] || [];
+    if (!entries.length) continue;
+    const record = computeRecord(entries);
+    rows.push({
+      name: ns,
+      hits: record.hits,
+      misses: record.misses,
+      settled: record.settled,
+      memories: entries.length,
+      last_active: entries[0]?.at || null,
+    });
+  }
+  rows.sort(
+    (a, b) =>
+      b.hits - a.hits ||
+      b.hits / (b.settled || 1) - a.hits / (a.settled || 1) ||
+      b.memories - a.memories
+  );
+  return rows.slice(0, 20);
+}
+app.get('/api/leaderboard', (_req, res) => res.json({ rows: leaderboardRows() }));
+app.post('/api/leaderboard', (_req, res) => res.json({ rows: leaderboardRows() }));
+
+app.get('/api/today', (_req, res) => res.json({ today: mapToday() }));
+app.post('/api/today', (_req, res) => res.json({ today: mapToday() }));
+
+// --- Admin: manual results entry, forced polls and settles. Guarded by ADMIN_TOKEN. ---
+function adminOnly(req, res, next) {
+  if (!process.env.ADMIN_TOKEN) return res.status(503).json({ error: 'admin disabled (ADMIN_TOKEN not set)' });
+  if ((req.headers['x-admin-token'] || '') !== process.env.ADMIN_TOKEN) return res.status(401).json({ error: 'bad admin token' });
+  next();
+}
+
+app.post('/api/admin/sync-fixtures', adminOnly, async (_req, res) => {
+  try {
+    const matches = await syncFixtures();
+    res.json({ fixtures: matches.length, finished: matches.filter((m) => m.finished).length });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+app.post('/api/admin/record-result', adminOnly, async (req, res) => {
+  try {
+    const match = parseManualResult(req.body?.text);
+    if (!match) return res.status(400).json({ error: 'could not parse — expected "Home 2-1 Away[, stage][, YYYY-MM-DD]"' });
+    const text = await recordResult(match);
+    const settlements = await settleAll({
+      memwal,
+      log,
+      results: [match],
+      appendLog,
+      queueDossierUpdate,
+      skip: (ns) => TEST_NS.test(ns),
+    });
+    res.json({ recorded: text, settlements });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+app.post('/api/admin/poll-results', adminOnly, async (req, res) => {
+  try {
+    res.json(await pollAndSettle({ force: Boolean(req.body?.force) }));
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// --- Background watcher: real results land on Walrus and settle predictions on their own,
+// every ~30 minutes during the tournament. ---
+if (process.env.AUTO_POLL !== '0') {
+  setTimeout(() => pollAndSettle().catch((e) => console.warn('[watcher]', e)), 20_000).unref();
+  setInterval(() => pollAndSettle().catch((e) => console.warn('[watcher]', e)), 30 * 60_000).unref();
+}
+
+// --- Telegram surface: the same memory, reachable from a phone. ---
+if (process.env.TELEGRAM_BOT_TOKEN) {
+  startTelegram({
+    token: process.env.TELEGRAM_BOT_TOKEN,
+    dataDir: DATA_DIR,
+    hooks: {
+      chatTurn,
+      digestFor: (handle) => digestFor(nsFor(handle)),
+      memoriesFor: (handle) => (log[nsFor(handle)] || []).slice(0, 10),
+      recordFor: (handle) => computeRecord(log[nsFor(handle)]),
+      panelFor: async (handle) => {
+        const ns = nsFor(handle);
+        const panel = await runPanel({ memwal, handle });
+        for (const note of panel.notes) {
+          const at = new Date().toISOString();
+          memwal
+            .rememberAndWait(note, ns, { timeoutMs: 60_000 })
+            .then((r) => appendLog(ns, { text: note, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'panel' }))
+            .catch(() => appendLog(ns, { text: note, blob_id: null, id: null, at, source: 'panel', pending: true }));
+        }
+        return panel.takes;
+      },
+    },
+  });
+  console.log('[telegram] bot surface started');
+}
+
+app.listen(PORT, () => {
+  console.log(`MemWal agent listening on :${PORT}`);
+});

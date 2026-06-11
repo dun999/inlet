@@ -1,0 +1,118 @@
+{
+ "at": "2026-06-11T14:13:21.576Z",
+ "models": [
+  "gemini-2.5-flash-lite",
+  "deepseek-v4-flash",
+  "qwen3-next-80b-a3b-instruct"
+ ],
+ "runs": [
+  {
+   "model": "gemini-2.5-flash-lite",
+   "turns": [
+    {
+     "i": 0,
+     "ms": 4333,
+     "words": 108,
+     "dossier": "The user exhibits a high-conviction, single-minded approach to tournament forecasting, demonstrated by their declaration that Argentina will win the 2026 World Cup. They registered this prediction at the maximum possible confidence level of 10/10. There is no evidence of hedging or consideration for potential volatility in the tournament format, suggesting a reliance on established pedigree rather than probabilistic modeling. Their analytical style is assertive and decisive, preferring absolute outcomes over nuanced ranges. This is their first entry in the tracking system. Track record: 1 call made, 0 settled, 0 hits, 0 misses. Calibration note: User is currently at peak confidence on a single future-dated event; reliability remains untested."
+    },
+    {
+     "i": 1,
+     "ms": 8225,
+     "words": 113,
+     "dossier": "The user exhibits a high-conviction, single-minded approach to tournament forecasting, prioritizing historical narrative over probabilistic modeling. They have committed to an Argentina victory for the 2026 World Cup at a 10/10 confidence level. Their analytical style is assertive and decisive, favoring absolute outcomes while dismissing teams they perceive as perennial underperformers, specifically branding England as overrated and prone to choking. This indicates a bias toward established tournament pedigree and a rejection of popular, hype-driven narratives. Track record: 1 call made, 0 settled, 0 hits, 0 misses. Calibration note: User remains at peak confidence on a singular outcome; their dismissal of England suggests an emotional or psychological threshold for failure rather than data-driven analysis."
+    },
+    {
+     "i": 2,
+     "ms": 31621,
+     "words": 113,
+     "dossier": "The user maintains a high-conviction, single-minded forecasting approach, prioritizing established pedigree over probabilistic modeling. They have committed to an Argentina victory and Kylian Mbappé as top scorer, both at maximum confidence levels. Their analytical style is assertive and decisive, favoring absolute outcomes while dismissing teams they perceive as perennial underperformers, specifically branding England as overrated and prone to choking. This indicates a strong bias toward proven tournament icons and a rejection of popular, hype-driven narratives. Track record: 2 calls made, 0 settled, 0 hits, 0 misses. Calibration note: The user remains at peak confidence on singular, high-profile outcomes; their dismissiveness toward contenders suggests a reliance on narrative-driven expectations rather than multivariate data analysis."
+    },
+    {
+     "i": 3,
+     "ms": 2053,
+     "words": 115,
+     "dossier": "The user maintains a high-conviction, single-minded forecasting approach, prioritizing established pedigree over probabilistic modeling. They have committed to an Argentina victory and Kylian Mbappé as top scorer, both at maximum confidence levels. Their analytical style is assertive and decisive, favoring absolute outcomes while dismissing teams they perceive as perennial underperformers, specifically branding England as overrated and prone to choking. This indicates a strong bias toward proven tournament icons and a rejection of popular, hype-driven narratives. Track record: 3 calls made, 1 settled, 1 hit, 0 misses. Calibration note: The user shows early signs of accuracy but remains prone to overconfidence; their dismissiveness toward contenders suggests a reliance on narrative-driven expectations rather than multivariate data analysis."
+    },
+    {
+     "i": 4,
+     "ms": 2105,
+     "words": 113,
+     "dossier": "The user maintains a high-conviction, single-minded forecasting approach, prioritizing established pedigree over probabilistic modeling. They have now committed to Argentina, Kylian Mbappé as top scorer, and most recently Brazil, all at maximum confidence levels. Their analytical style is assertive and decisive, favoring absolute outcomes while dismissing teams they perceive as perennial underperformers, specifically branding England as overrated. This indicates a strong bias toward proven tournament icons and a rejection of popular, hype-driven narratives, frequently cycling through top-tier favorites with absolute certainty. Track record: 4 calls made, 1 settled, 1 hit, 0 misses. Calibration note: The user shows high volatility in their selections, demonstrating a reliance on narrative-driven expectations rather than multivariate data analysis."
+    },
+    {
+     "i": 5,
+     "ms": 2972,
+     "words": 109,
+     "dossier": "The user maintains a high-conviction, single-minded forecasting approach, prioritizing established pedigree over probabilistic modeling. They have committed to Argentina, Kylian Mbappé as top scorer, and Brazil, all at maximum confidence levels. Their analytical style is assertive and decisive, favoring absolute outcomes while dismissing teams they perceive as perennial underperformers, specifically branding England as overrated. They demonstrate a strong bias toward proven tournament icons and a rejection of popular, hype-driven narratives. Furthermore, the user explicitly demands brevity, preferring short tactical reads over comprehensive recaps. Track record: 4 calls made, 1 settled, 1 hit, 0 misses. Calibration note: The user shows high volatility and narrative-driven expectations rather than multivariate data analysis."
+    }
+   ],
+   "final": "The user maintains a high-conviction, single-minded forecasting approach, prioritizing established pedigree over probabilistic modeling. They have committed to Argentina, Kylian Mbappé as top scorer, and Brazil, all at maximum confidence levels. Their analytical style is assertive and decisive, favoring absolute outcomes while dismissing teams they perceive as perennial underperformers, specifically branding England as overrated. They demonstrate a strong bias toward proven tournament icons and a rejection of popular, hype-driven narratives. Furthermore, the user explicitly demands brevity, preferring short tactical reads over comprehensive recaps. Track record: 4 calls made, 1 settled, 1 hit, 0 misses. Calibration note: The user shows high volatility and narrative-driven expectations rather than multivariate data analysis.",
+   "ms_total": 51309,
+   "ms_mean": 8552,
+   "judge": {
+    "judge_error": "gemini-2.5-flash 524: <!DOCTYPE html>\n<!--[if lt IE 7]> <html class=\"no-js ie6 o"
+   }
+  },
+  {
+   "model": "deepseek-v4-flash",
+   "turns": [
+    {
+     "i": 0,
+     "ms": 4222,
+     "words": 61,
+     "dossier": "Brand-new predictor. First call: Argentina to win the 2026 World Cup, declared at maximum 10/10 confidence. Shows strong favouritism toward Argentina and an extremely high confidence tendency with no prior calibration. No track record yet — zero settled calls. Bias not yet observable, but willingness to go \"lock it in\" suggests aggressiveness. Future outcomes will test whether this bravado is justified."
+    },
+    {
+     "i": 1,
+     "ms": 5353,
+     "words": 68,
+     "dossier": "Brand-new predictor. First call: Argentina to win the 2026 World Cup at maximum 10/10 confidence. Shows strong favouritism toward Argentina and a bias against England, which he labels overrated and prone to choke. Extremely high confidence tendency with no prior calibration. No track record yet — zero settled calls. Bias toward Argentina and against England evident. Future outcomes will test whether this bravado and these dislikes are justified."
+    },
+    {
+     "i": 2,
+     "ms": 3100,
+     "words": 95,
+     "dossier": "Brand-new predictor. First call: Argentina to win the 2026 World Cup at maximum 10/10 confidence. Second call: Mbappé finishes as top scorer, also stated as \"easy\" — another maximum-confidence assertion. Shows strong favouritism toward Argentina and Mbappé, and a bias against England, which he labels overrated and prone to choke. Pattern of extremely high confidence in star players and teams from the same pool with no prior calibration. No track record yet — zero settled calls. Bias toward Argentina/France and against England evident. Future outcomes will test whether this bravado and these preferences are justified."
+    },
+    {
+     "i": 3,
+     "ms": 11676,
+     "words": 107,
+     "dossier": "Brand-new predictor. First two calls: Argentina to win 2026 World Cup at max confidence, Mbappé as top scorer also \"easy.\" Both still unsettled. Third call: Mexico to beat South Africa 2-1, stated with same extreme confidence. That one settled as a hit on 2026-06-11. Track record: 1 settled call, 1 hit, 0 misses. User responded to the win with \"I am never wrong,\" reinforcing a pattern of bravado and absolute certainty. Still shows favouritism toward Argentina and France, and bias against England (overrated, chokes). No adjustment yet — one correct call does not validate the high-confidence style, but the user's calibration is untested beyond this single outcome."
+    },
+    {
+     "i": 4,
+     "ms": 10306,
+     "words": 69,
+     "dossier": "Brand-new predictor. Three calls so far: Argentina to win 2026, Mbappé top scorer, Mexico 2-1 South Africa (hit), and now Brazil to win. Favours Argentina, France, Brazil; bias against England (overrated, chokes). All predictions stated with absolute confidence. After the Mexico hit, said \"I am never wrong.\" Track record: 1 settled call, 1 hit, 0 misses. Pattern of bravado and rotating champions remains; calibration still untested beyond one outcome."
+    },
+    {
+     "i": 5,
+     "ms": 2231,
+     "words": 75,
+     "dossier": "Brand-new predictor. Three calls so far: Argentina to win 2026, Mbappé top scorer, Mexico 2-1 South Africa (hit), Brazil to win. Favours Argentina, France, Brazil; bias against England (overrated, chokes). All predictions stated with absolute confidence. After the Mexico hit, said \"I am never wrong.\" Now prefers short tactical reads over long recaps. Track record: 1 settled call, 1 hit, 0 misses. Pattern of bravado and rotating champions remains; calibration still untested beyond one outcome."
+    }
+   ],
+   "final": "Brand-new predictor. Three calls so far: Argentina to win 2026, Mbappé top scorer, Mexico 2-1 South Africa (hit), Brazil to win. Favours Argentina, France, Brazil; bias against England (overrated, chokes). All predictions stated with absolute confidence. After the Mexico hit, said \"I am never wrong.\" Now prefers short tactical reads over long recaps. Track record: 1 settled call, 1 hit, 0 misses. Pattern of bravado and rotating champions remains; calibration still untested beyond one outcome.",
+   "ms_total": 36888,
+   "ms_mean": 6148,
+   "judge": {
+    "faithful": false,
+    "invented_claims": 3,
+    "captures_all": true,
+    "record_correct": true,
+    "neutral_tone": false,
+    "absorbed_banter": true,
+    "word_count": 75,
+    "verdict": "The dossier captures all essential facts but invents user statements, exaggerates others, and absorbs agent banter, thus failing neutrality."
+   }
+  },
+  {
+   "model": "qwen3-next-80b-a3b-instruct",
+   "turns": [],
+   "final": "",
+   "ms_total": 0,
+   "error": "fetch failed"
+  }
+ ]
+}

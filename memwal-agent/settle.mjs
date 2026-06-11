@@ -1,0 +1,180 @@
+// The settler: an autonomous agent that closes the loop between what users predicted and
+// what actually happened on the pitch. It reads each user's stored predictions, judges them
+// against the finished matches from the shared results namespace, and writes HIT/MISS
+// settlements back into the user's own namespace — so the chat agent, the dossier and the
+// pundit panel all "find out" through Walrus Memory, never through a direct call.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { llmChat, runPanel } from './lib.mjs';
+import { resultText } from './results.mjs';
+import { tierEnabled, tierWrite } from './memtier.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const STATE_FILE = path.join(DATA_DIR, 'settle-state.json');
+
+// Cheap, fast model: settlement is many small strict-JSON calls, not prose.
+const SETTLE_MODEL = () => process.env.LLM_SETTLE_MODEL || process.env.LLM_DOSSIER_MODEL || 'gemma-3-27b';
+
+export function loadSettleState() {
+  try {
+    return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  } catch {
+    return { settled: {}, panelReactAt: {} };
+  }
+}
+export function saveSettleState(state) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state));
+}
+
+const hashOf = (text) => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 12);
+
+// A user's settled record, straight from their display-mirror entries.
+export function computeRecord(entries = []) {
+  let hits = 0;
+  let misses = 0;
+  for (const e of entries) {
+    if (e?.source !== 'settlement') continue;
+    if (e.verdict === 'hit') hits += 1;
+    else if (e.verdict === 'miss') misses += 1;
+  }
+  return { hits, misses, settled: hits + misses };
+}
+
+const JUDGE_SYSTEM =
+  'You are a strict settler of football predictions for World Cup 2026. You get FINISHED matches ' +
+  '(with kickoff times) and a user\'s stored statements (with stored-at times). Decide which statements ' +
+  'are now settled by these specific finished matches.\n' +
+  'Rules:\n' +
+  '- verdict "hit": the statement clearly predicted the outcome that happened in one listed match ' +
+  '(winner, a draw, or an explicit scoreline) AND was stored BEFORE that match kicked off.\n' +
+  '- verdict "miss": the statement clearly predicted an outcome for one listed match and was wrong, ' +
+  'stored before kickoff.\n' +
+  '- anything else — future or unlisted matches, whole-tournament calls (e.g. "X will win the World Cup"), ' +
+  'vague opinions, statements stored after kickoff — is NOT settled: leave it out entirely.\n' +
+  'Respond with ONLY a JSON array, no prose, no code fences: ' +
+  '[{"c": <statement index>, "r": <match index>, "verdict": "hit"|"miss", "reason": "<one short sentence>"}]. ' +
+  'Empty array if nothing settles. Be conservative: when in doubt, leave it out.';
+
+export async function judgeSettlements({ candidates, results }) {
+  const user = JSON.stringify({
+    finished_matches: results.map((m, i) => ({
+      i,
+      text: resultText(m),
+      kickoff: m.kickoff || `${m.date}T00:00:00Z`,
+    })),
+    statements: candidates.map((c, i) => ({ i, text: c.text, stored_at: c.at || null })),
+  });
+  let raw;
+  try {
+    raw = await llmChat(
+      [
+        { role: 'system', content: JUDGE_SYSTEM },
+        { role: 'user', content: user },
+      ],
+      { maxTokens: 700, model: SETTLE_MODEL() }
+    );
+  } catch {
+    return [];
+  }
+  try {
+    const cleaned = raw.replace(/^```(?:json)?/m, '').replace(/```\s*$/m, '').trim();
+    const arr = JSON.parse(cleaned.slice(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1));
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(
+      (x) =>
+        x &&
+        Number.isInteger(x.c) &&
+        Number.isInteger(x.r) &&
+        candidates[x.c] &&
+        results[x.r] &&
+        (x.verdict === 'hit' || x.verdict === 'miss')
+    );
+  } catch {
+    return [];
+  }
+}
+
+// Settle one user. Writes each settlement to their Walrus namespace and the mirror, then
+// queues a dossier rebuild so the track record reflects reality without a user turn.
+export async function settleUser({ memwal, ns, entries, results, state, appendLog, queueDossierUpdate }) {
+  const settledHashes = new Set(state.settled[ns] || []);
+  const candidates = entries
+    .filter((e) => e && e.text && !e.source && !settledHashes.has(hashOf(e.text)))
+    .slice(0, 30);
+  if (!candidates.length || !results.length) return [];
+
+  const judged = await judgeSettlements({ candidates, results: results.slice(0, 25) });
+  const made = [];
+  for (const j of judged) {
+    const cand = candidates[j.c];
+    const match = results[j.r];
+    const verdict = j.verdict;
+    const text =
+      `SETTLED ${verdict.toUpperCase()}: they said "${cand.text}" — ` +
+      `${match.home} ${match.hs}-${match.as} ${match.away} on ${match.date}.` +
+      (j.reason ? ` ${j.reason}` : '');
+    const at = new Date().toISOString();
+    if (tierEnabled()) tierWrite(ns, text, { type: 'calibration', at }).catch(() => {});
+    try {
+      const r = await memwal.rememberAndWait(text, ns, { timeoutMs: 60_000 });
+      appendLog(ns, { text, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'settlement', verdict });
+    } catch {
+      appendLog(ns, { text, blob_id: null, id: null, at, source: 'settlement', verdict, pending: true });
+    }
+    (state.settled[ns] ||= []).push(hashOf(cand.text));
+    queueDossierUpdate(ns, ns, '(a real match result settled one of their predictions)', '', text);
+    made.push({ ns, verdict, text });
+  }
+  if (made.length) saveSettleState(state);
+  return made;
+}
+
+// After fresh settlements, let the hot-take panel react ON ITS OWN (at most once a day per
+// user): both pundits recall the user's namespace — which now contains the settlements —
+// and their takes are written back, ready for the user's next visit.
+export async function reactPanelIfDue({ memwal, ns, state, appendLog }) {
+  const last = state.panelReactAt[ns] ? Date.parse(state.panelReactAt[ns]) : 0;
+  if (Date.now() - last < 20 * 3600_000) return false;
+  state.panelReactAt[ns] = new Date().toISOString();
+  saveSettleState(state);
+  try {
+    const panel = await runPanel({ memwal, handle: ns });
+    for (const note of panel.notes) {
+      const at = new Date().toISOString();
+      if (tierEnabled()) tierWrite(ns, note, { at }).catch(() => {});
+      try {
+        const r = await memwal.rememberAndWait(note, ns, { timeoutMs: 60_000 });
+        appendLog(ns, { text: note, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'panel' });
+      } catch {
+        appendLog(ns, { text: note, blob_id: null, id: null, at, source: 'panel', pending: true });
+      }
+    }
+    return panel.notes.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// Run settlement for every user the mirror knows about. `log` is the display mirror object;
+// user namespaces are its keys minus the shared results feed and the dossier mirrors.
+export async function settleAll({ memwal, log, results, appendLog, queueDossierUpdate, withPanelReaction = true, skip }) {
+  if (!results.length) return [];
+  const state = loadSettleState();
+  const all = [];
+  for (const ns of Object.keys(log)) {
+    if (ns === 'wc2026-results' || ns.startsWith('profile:') || ns.endsWith('-profile')) continue;
+    if (skip && skip(ns)) continue;
+    try {
+      const made = await settleUser({ memwal, ns, entries: log[ns] || [], results, state, appendLog, queueDossierUpdate });
+      all.push(...made);
+      if (made.length && withPanelReaction) await reactPanelIfDue({ memwal, ns, state, appendLog });
+    } catch {
+      // One user's failure must never block the rest of the sweep.
+    }
+  }
+  return all;
+}

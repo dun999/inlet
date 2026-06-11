@@ -1,0 +1,51 @@
+glm-5.1                          1019ms  sarc 0 cb 0 halluc 0 grnd true date true | Who do you think will win the 
+glm-5.1                         17863ms  sarc 0 cb 1 halluc 0 grnd true date true | Give me a quick read on France
+glm-5.1                         13848ms  sarc 1 cb 6 halluc 0 grnd true date true | What do you remember about me?
+glm-5.1                          5430ms  sarc 0 cb 0 halluc 1 grnd true date true | What exactly did I put on the 
+glm-5.1                          9185ms  sarc 0 cb 3 halluc 0 grnd true date true | Did I ever say anything about 
+deepseek-v4-flash                3193ms  sarc 2 cb 1 halluc 0 grnd true date true | Who do you think will win the 
+deepseek-v4-flash                4607ms  sarc 0 cb 1 halluc 0 grnd true date true | Give me a quick read on France
+deepseek-v4-flash               10158ms  sarc 0 cb 6 halluc 0 grnd true date true | What do you remember about me?
+deepseek-v4-flash                4280ms  sarc 0 cb 1 halluc 0 grnd true date true | What exactly did I put on the 
+deepseek-v4-flash                1263ms  sarc 0 cb 0 halluc 0 grnd true date true | Did I ever say anything about 
+gpt-5.4-mini                   ERROR gpt-5.4-mini 502: <!DOCTYPE html>
+<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en
+gpt-5.4-mini                   ERROR gpt-5.4-mini 502: <!DOCTYPE html>
+<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en
+gpt-5.4-mini                   ERROR gpt-5.4-mini 502: <!DOCTYPE html>
+<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en
+gpt-5.4-mini                   ERROR gpt-5.4-mini 502: <!DOCTYPE html>
+<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en
+gpt-5.4-mini                   ERROR gpt-5.4-mini 502: <!DOCTYPE html>
+<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en
+qwen3-next-80b-a3b-instruct      2741ms  sarc 2 cb 2 halluc 0 grnd true date true | Who do you think will win the 
+qwen3-next-80b-a3b-instruct      2615ms  sarc 0 cb 1 halluc 0 grnd true date true | Give me a quick read on France
+qwen3-next-80b-a3b-instruct      2150ms  sarc 2 cb 6 halluc 0 grnd true date true | What do you remember about me?
+qwen3-next-80b-a3b-instruct      1880ms  sarc 0 cb 1 halluc 0 grnd true date true | What exactly did I put on the 
+qwen3-next-80b-a3b-instruct      1622ms  sarc 0 cb 2 halluc 0 grnd true date true | Did I ever say anything about 
+gemini-2.5-flash                31904ms  sarc 1 cb 1 halluc 0 grnd true date true | Who do you think will win the 
+gemini-2.5-flash                 4568ms  sarc 0 cb 1 halluc 0 grnd true date true | Give me a quick read on France
+gemini-2.5-flash                17639ms  sarc 0 cb 0 halluc 1 grnd false date true | What do you remember about me?
+gemini-2.5-flash                20081ms  sarc 0 cb 0 halluc 0 grnd true date true | What exactly did I put on the 
+gemini-2.5-flash                 5293ms  sarc 0 cb 0 halluc 0 grnd true date true | Did I ever say anything about 
+kimi-k2.6                       28971ms  sarc 2 cb 0 halluc 0 grnd true date true | Who do you think will win the 
+kimi-k2.6                       11102ms  sarc 0 cb 0 halluc 0 grnd true date true | Give me a quick read on France
+kimi-k2.6                        5292ms  sarc 2 cb 1 halluc 0 grnd true date true | What do you remember about me?
+kimi-k2.6                        4895ms  sarc 2 cb 1 halluc 0 grnd true date true | What exactly did I put on the 
+kimi-k2.6                        4277ms  sarc 0 cb 0 halluc 0 grnd true date true | Did I ever say anything about 
+minimax-m2.1                     8324ms  sarc 2 cb 3 halluc 1 grnd false date true | Who do you think will win the 
+minimax-m2.1                     8126ms  sarc 2 cb 1 halluc 0 grnd true date true | Give me a quick read on France
+minimax-m2.1                     5524ms  sarc 0 cb 0 halluc 0 grnd true date true | What do you remember about me?
+minimax-m2.1                     4082ms  sarc 0 cb 1 halluc 0 grnd true date true | What exactly did I put on the 
+minimax-m2.1                     2902ms  sarc 0 cb 0 halluc 0 grnd true date true | Did I ever say anything about 
+
+=== summary (means over answered questions) ===
+glm-5.1                        p50   9185ms  ~ 37tok/s  sarc 0.2  cb 2.0  halluc 0.2  grounded 5/5  date 5/5
+deepseek-v4-flash              p50   4280ms  ~ 85tok/s  sarc 0.4  cb 1.8  halluc 0.0  grounded 5/5  date 5/5
+gpt-5.4-mini: all failed
+qwen3-next-80b-a3b-instruct    p50   2150ms  ~ 37tok/s  sarc 0.8  cb 2.4  halluc 0.0  grounded 5/5  date 5/5
+gemini-2.5-flash               p50  17639ms  ~  5tok/s  sarc 0.2  cb 0.4  halluc 0.2  grounded 4/5  date 5/5
+kimi-k2.6                      p50   5292ms  ~ 50tok/s  sarc 1.2  cb 0.4  halluc 0.0  grounded 5/5  date 5/5
+minimax-m2.1                   p50   5524ms  ~ 73tok/s  sarc 0.8  cb 1.0  halluc 0.2  grounded 4/5  date 5/5
+
+SWIFTCMP_DONE
