@@ -150,6 +150,34 @@ node --env-file=.env cli.mjs <name> digest            # what happened since last
 
 The results watcher, settler and self pundit start on their own; no cron setup needed.
 
+## Research
+
+Every memory claim above was measured against the live mainnet memory. Runners and raw
+data are in `research/`:
+
+- **Memory ablation** (`research-run.mjs`, `research/ablation.jsonl`): the same scripted
+  session-2 conversations with durable memory on vs off. With memory on, recall hit on
+  100% of turns and every reply made a cross-session callback; with memory off, 0% and
+  the agent asked the user to repeat themselves.
+- **Recall at scale** (`research/recall-at-scale.mjs`, `scale.jsonl`): a needle's
+  distance to its query never moves as the store grows from 5 to 50, but vague queries
+  start losing rank to neighbours around 30+, and the pool under a fixed distance cut
+  quadruples. This is why recall is curated at read time.
+- **Long horizon** (`research/longhorizon.mjs`, `lh-checkpoints.json` on the deployment):
+  200 memories written to mainnet with six day-one facts planted early. Five of six were
+  still recalled at 200 deep, four still at rank 1, and the chat reply built on the
+  day-one fact at every checkpoint.
+- **Sarcasm scaling** (`research/seed-sarc.mjs`, `battery-sarc.mjs`): more memories made
+  the agent measurably more sarcastic (its own jokes were being stored as facts and
+  recalled back). Fixed with neutral extraction, a one-callback budget, and read-time
+  curation; scores went flat across 1/9/27 memories.
+- **Hot tier benchmark** (`research/bench-tier.mjs`): the local pgvector tier answers in
+  8 ms vs 1.7 s through the relayer, but agrees with Walrus recall on under a fifth of
+  top results, which is why it stays a fallback and Walrus recall stays primary.
+- **Model comparisons** (`research/modelcmp.mjs`, `swiftcmp.mjs`, `dossiercmp.mjs`):
+  which chat and dossier models stay grounded in the recalled memories without inventing
+  history; the dated results sit next to each runner.
+
 ## Notes that matter in practice
 
 - Walrus blobs cannot be deleted. Anything stored is permanent, which is why extraction
