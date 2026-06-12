@@ -100,16 +100,35 @@ export async function judgeSettlements({ candidates, results }) {
 
 // Settle one user. Writes each settlement to their Walrus namespace and the mirror, then
 // queues a dossier rebuild so the track record reflects reality without a user turn.
+export const matchKey = (m) => `${m.home}|${m.away}|${m.date}`;
+
 export async function settleUser({ memwal, ns, entries, results, state, appendLog, queueDossierUpdate }) {
   const settledHashes = new Set(state.settled[ns] || []);
+  // A position (this user, this match) settles once, ever. Statements about a match the
+  // user is already settled on (later restatements, post-match banter) never re-settle it.
+  const doneMatches = new Set((state.settledMatches || {})[ns] || []);
+  results = results.filter((m) => !doneMatches.has(matchKey(m)));
   const candidates = entries
     .filter((e) => e && e.text && !e.source && !settledHashes.has(hashOf(e.text)))
     .slice(0, 30);
   if (!candidates.length || !results.length) return [];
 
   const judged = await judgeSettlements({ candidates, results: results.slice(0, 25) });
-  const made = [];
+  // A user restates the same bet across turns and each restatement is its own memory,
+  // but a position is user x match and settles ONCE: mark every matched statement
+  // settled, then write one verdict per match, taken from the oldest statement (the
+  // original bet defines the position).
+  const byMatch = new Map();
   for (const j of judged) {
+    (state.settled[ns] ||= []).push(hashOf(candidates[j.c].text));
+    const prev = byMatch.get(j.r);
+    if (!prev || String(candidates[j.c].at || '9999') <= String(candidates[prev.c].at || '9999')) {
+      byMatch.set(j.r, j);
+    }
+  }
+  if (judged.length) saveSettleState(state);
+  const made = [];
+  for (const j of byMatch.values()) {
     const cand = candidates[j.c];
     const match = results[j.r];
     const verdict = j.verdict;
@@ -125,11 +144,11 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
     } catch {
       appendLog(ns, { text, blob_id: null, id: null, at, source: 'settlement', verdict, pending: true });
     }
-    (state.settled[ns] ||= []).push(hashOf(cand.text));
+    ((state.settledMatches ||= {})[ns] ||= []).push(matchKey(match));
+    saveSettleState(state);
     queueDossierUpdate(ns, ns, '(a real match result settled one of their predictions)', '', text);
     made.push({ ns, verdict, text });
   }
-  if (made.length) saveSettleState(state);
   return made;
 }
 
@@ -162,6 +181,9 @@ export async function reactPanelIfDue({ memwal, ns, state, appendLog }) {
 // Run settlement for every user the mirror knows about. `log` is the display mirror object;
 // user namespaces are its keys minus the shared results feed and the dossier mirrors.
 export async function settleAll({ memwal, log, results, appendLog, queueDossierUpdate, withPanelReaction = true, skip }) {
+  // Never judge against a result missing a score: a feed can flip to finished minutes
+  // before the score lands, and a "null-null" verdict written to Walrus is permanent.
+  results = results.filter((m) => m.hs != null && m.as != null);
   if (!results.length) return [];
   const state = loadSettleState();
   const all = [];

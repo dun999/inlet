@@ -85,6 +85,8 @@ function fdStage(m) {
   return String(m.stage || 'unknown stage').toLowerCase().replace(/_/g, ' ');
 }
 function normalizeFD(m) {
+  const hs = m.score?.fullTime?.home ?? null;
+  const as = m.score?.fullTime?.away ?? null;
   return {
     id: 'fd-' + m.id,
     date: (m.utcDate || '').slice(0, 10),
@@ -93,10 +95,13 @@ function normalizeFD(m) {
     stage: fdStage(m),
     home: m.homeTeam?.name,
     away: m.awayTeam?.name,
-    // fullTime carries the final score (incl. extra time when played).
-    hs: m.score?.fullTime?.home ?? null,
-    as: m.score?.fullTime?.away ?? null,
-    finished: m.status === 'FINISHED',
+    // fullTime carries the final score (incl. extra time when played). The API can flip
+    // status to FINISHED minutes before the score fields populate; a match without both
+    // scores must never count as finished or the settler judges against "null-null"
+    // (happened with the 2026-06-11 opener).
+    hs,
+    as,
+    finished: m.status === 'FINISHED' && hs != null && as != null,
   };
 }
 

@@ -185,7 +185,12 @@ function curateRecall(results, max = 8) {
     const dupIdx = kept.findIndex((k) => jaccard(toks, k._toks) > 0.6);
     if (dupIdx >= 0) {
       // A settled verdict outranks the raw prediction it duplicates — it carries the score.
-      if (/^SETTLED /.test(r.text) && !/^SETTLED /.test(kept[dupIdx].text)) kept[dupIdx] = { ...r, _toks: toks };
+      // And a correction outranks the (permanent, uncorrectable) verdict it supersedes.
+      const settled = /^SETTLED /.test(r.text);
+      const keptSettled = /^SETTLED /.test(kept[dupIdx].text);
+      const correction = /Corrects an earlier/.test(r.text);
+      const keptCorrection = /Corrects an earlier/.test(kept[dupIdx].text);
+      if ((settled && !keptSettled) || (correction && !keptCorrection)) kept[dupIdx] = { ...r, _toks: toks };
       continue;
     }
     if (PANEL_NOTE_RE.test(r.text)) panelKept++;
