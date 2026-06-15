@@ -79,8 +79,12 @@ recalled back into future prompts, so any tone that leaks into them compounds fo
                      user's memory and write their takes back into it
    dossier builder   rewrites the per-user analyst profile after each turn
 
- hot tier (optional) local Postgres/pgvector index used only as a latency
-                     fallback and a freshness patch; Walrus recall is primary
+   hot tier (optional) local Postgres/pgvector index used only as a latency
+                       fallback and a freshness patch; Walrus recall is primary
+
+   learning loop       runs via `train-local.mjs` to test agent responses locally,
+                       logging mistakes to `data/learned_patterns.json` and automatically
+                       correcting future behaviour without hitting external fine-tuning APIs.
 ```
 
 No component calls another directly. The watcher, settler, panel, self pundit and chat
