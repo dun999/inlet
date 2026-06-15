@@ -190,11 +190,11 @@ export async function buildDossier({ prev = '', userMessage = '', reply = '', fa
 // reply, and any snark that leaks into it becomes a permanent Walrus blob that gets recalled
 // back into future prompts — a feedback loop that makes the agent ever more sarcastic.
 const MEMORY_MARKER_RULE =
-  'After your reply, append one final line that the user never sees in the chat:\n' +
+  'After your entire reply (INCLUDING ANY MEME YOU MIGHT APPEND), you MUST append one absolute final line that the user never sees in the chat:\n' +
   'MEMORY: <a single concise declarative sentence, third person, capturing any bold prediction YOU (the agent) or the user made this turn. ' +
   'If YOU made the prediction, start the sentence with "AGENT PREDICTED: ". If the user made it, start with "USER PREDICTED: ". ' +
   'Neutral, factual wording only — no jokes, no editorializing. If neither made a prediction, record any strong opinions the user expressed. ' +
-  'If there is nothing to record, write exactly NONE>';
+  'If there is nothing to record, write exactly NONE. THIS MUST BE THE ABSOLUTE FINAL LINE OF YOUR ENTIRE OUTPUT.>';
 
 export const MEME_ENGINE_RULE = `
 MEME USAGE RULES (CRITICAL):

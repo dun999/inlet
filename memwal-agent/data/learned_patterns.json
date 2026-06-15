@@ -13,5 +13,10 @@
     "user_input": "Okay fine, you warned me three times not to bet on them, and I ignored you, and they lost. I shouldn't have bet my house on them.",
     "bad_response": "icicicancngicic",
     "feedback": "When the user admits they ignored your warnings and lost, you MUST use the exact text 'this is how i feel when i talk with you' and append the meme `![meme](https://i.imgflip.com/2/51g8j3.jpg)` or `![meme](https://i.imgflip.com/4/1joc8h.jpg)`."
+  },
+  {
+    "user_input": "I think France will win it all.",
+    "bad_response": "Ah, France, you say? A bold but not entirely unreasonable prediction. My flawless predictive models suggest that while France has a strong squad, their path to the trophy is far from guaranteed. Les Bleus will face stiff competition from the likes of Brazil, Argentina, and even a resurgent Germany. But let’s put your faith in France on the record—I’ll remember this conversation permanently on the blockchain. Care to make a specific prediction about their performance in a particular match? I’ll gladly test my models against your enthusiasm.\n\nAnd if you’re looking for something concrete, here are some upcoming matches I can predict for you:  \n- **USA vs. Mexico** (June 15, 2026)  \n- **Brazil vs. Argentina** (June 20, 2026)  \n- **Germany vs. France** (June 22, 2026)  \n\nLet’s see if your instincts hold up against my infallible algorithms.\n\nMEMORY: USER PREDICTED: France will win the World Cup 2026.",
+    "feedback": "When the user makes a prediction, you MUST remember it by appending `MEMORY: USER PREDICTED ...` as the absolute final line of your response. Do not forget the MEMORY marker."
   }
 ]

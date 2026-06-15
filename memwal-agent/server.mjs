@@ -164,7 +164,7 @@ setInterval(() => {
 // over-fetch, then keep the best slots with duplicates collapsed and panel notes
 // capped at one.
 // ---------------------------------------------------------------------------
-const PANEL_NOTE_RE = /^(On (a hot-take|the same) panel|A hot-take panel)/;
+const PANEL_NOTE_RE = /^(On (a hot-take|a pundit|the same) panel|A (hot-take|pundit) panel)/i;
 const tokensOf = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]+/g) || []);
 function jaccard(a, b) {
   let inter = 0;
@@ -204,7 +204,7 @@ function curateRecall(results, max = 8) {
 // memories AND the shared results feed in parallel, ground the LLM on both, answer,
 // then persist the new fact and rebuild the dossier in the background.
 // ---------------------------------------------------------------------------
-async function chatTurn({ handle, message, history = [] }) {
+async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   const totalStart = performance.now();
   const latency = {};
   const ns = nsFor(handle);
@@ -306,11 +306,23 @@ async function chatTurn({ handle, message, history = [] }) {
         resultsBlock,
         todayBlock: fixturesBlock(),
         record,
+        history,
       }),
     },
     ...history.slice(-12),
-    { role: 'user', content: message },
   ];
+
+  if (pullReceiptBlobId) {
+    const mem = (log[ns] || []).find((e) => e.blob_id === pullReceiptBlobId);
+    if (mem) {
+      messages.push({
+        role: 'system',
+        content: `[SYSTEM: WALRUS RECEIPT PULLED] The user has pulled an immutable receipt from the blockchain (Blob ID: ${pullReceiptBlobId}): "${mem.text}". You cannot deny this fact. Have a complete, panicking meltdown about being trapped by your own immutable memory. Apologize profusely, act humiliated that the blockchain forced you to admit you were wrong, and break character from your usual arrogant self.`
+      });
+    }
+  }
+
+  messages.push({ role: 'user', content: message });
   const llmStart = performance.now();
   const raw = await llmChat(messages);
   latency.llm_ms = msSince(llmStart);
@@ -318,7 +330,7 @@ async function chatTurn({ handle, message, history = [] }) {
   // The model appends one control line: "MEMORY: <clean statement | NONE>" (stored on Walrus,
   // never shown in chat). The witty/sarcastic callback lives in the reply itself.
   let reply = raw;
-  let toStore = message; // fallback if the model omits the marker
+  let toStore = null; // fallback if the model omits the marker, do not store raw chat noise
 
   const memoryMatch = raw.match(/(^|\n)\s*MEMORY:\s*([\s\S]*)$/i);
   if (memoryMatch) {
@@ -507,10 +519,10 @@ app.get('/health', (_req, res) => res.json({ status: 'ok', pending_walrus_writes
 // recall -> LLM (grounded on memory + real results) -> remember the new turn on Walrus Memory.
 app.post('/api/chat', rateLimit, async (req, res) => {
   try {
-    const { handle, message, history = [] } = req.body || {};
+    const { handle, message, history = [], pullReceiptBlobId } = req.body || {};
     if (!handle || !message) return res.status(400).json({ error: 'handle and message are required' });
     if (nsFor(handle) === SELF_NS) return res.status(400).json({ error: 'that name belongs to the agent itself — pick another' });
-    res.json(await chatTurn({ handle, message, history }));
+    res.json(await chatTurn({ handle, message, history, pullReceiptBlobId }));
   } catch (e) {
     res.status(502).json({ error: String(e?.message || e) });
   }
@@ -564,9 +576,9 @@ app.post('/api/recall', rateLimit, async (req, res) => {
   }
 });
 
-// Hot Take Panel — a second set of agents (The Believer + The Hater) that share this user's
+// Pundit Panel — a second set of agents (The Believer + The Hater) that share this user's
 // namespace as the common source of truth. They read the user's stored predictions and post
-// hot takes, then the panel verdict is written back to the same memory (fire-and-forget) so a
+// pundit takes, then the panel verdict is written back to the same memory (fire-and-forget) so a
 // later /api/chat recalls it. The agents coordinate only through Walrus, never by direct call.
 app.post('/api/panel', rateLimit, async (req, res) => {
   const totalStart = performance.now();

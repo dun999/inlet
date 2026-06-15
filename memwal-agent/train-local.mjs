@@ -21,6 +21,12 @@ const tests = [
     required_meme_regex: /https:\/\/i\.imgflip\.com\/(2\/51g8j3|4\/1joc8h)\.jpg/,
     required_text_regex: /this is how i feel when i talk with you/i,
     feedback_on_fail: "When the user admits they ignored your warnings and lost, you MUST use the exact text 'this is how i feel when i talk with you' and append the meme `![meme](https://i.imgflip.com/2/51g8j3.jpg)` or `![meme](https://i.imgflip.com/4/1joc8h.jpg)`."
+  },
+  {
+    name: "Scenario 7: Normal bet without meme",
+    user_input: "I think France will win it all.",
+    required_meme_regex: /.*/, // no specific meme required
+    feedback_on_fail: "When the user makes a prediction, you MUST remember it by appending `MEMORY: USER PREDICTED ...` as the absolute final line of your response. Do not forget the MEMORY marker."
   }
 ];
 
@@ -47,13 +53,15 @@ async function runTests() {
     let failed = false;
     let reason = [];
 
-    if (!test.required_meme_regex.test(rawOutput)) {
-      failed = true;
-      reason.push("Missing or incorrect meme URL.");
-    }
-    if (!rawOutput.includes('![meme](https://')) {
-      failed = true;
-      reason.push("Meme format must be exactly ![meme](URL) with no escaping.");
+    if (test.required_meme_regex.toString() !== '/.*/') {
+      if (!test.required_meme_regex.test(rawOutput)) {
+        failed = true;
+        reason.push("Missing or incorrect meme URL.");
+      }
+      if (!rawOutput.includes('![meme](https://')) {
+        failed = true;
+        reason.push("Meme format must be exactly ![meme](URL) with no escaping.");
+      }
     }
     if (test.required_text_regex && !test.required_text_regex.test(rawOutput)) {
       failed = true;
