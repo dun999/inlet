@@ -118,6 +118,10 @@
       const misses = memories.filter((m) => m.source === 'settlement' && m.verdict === 'miss').length;
       return { memories, record: { hits, misses, settled: hits + misses } };
     }
+    if (path === '/recall-memory') {
+      const t = (body && body.text) || 'that bold call';
+      return { reply: 'Oh, this one — I remember it well. You really put "' + String(t).slice(0, 70) + '" on the record and looked me dead in the eye. Bold. The blockchain never forgets, and neither do I. (Local preview — the live agent roasts for real.)', memory: { text: t, at: null, blob_id: null } };
+    }
     if (path === '/digest') {
       return {
         items: [
@@ -514,6 +518,22 @@
     } finally { $('il-send').disabled = false; input.focus(); }
   };
 
+  // Tap a stored memory and inlet reacts to THAT line in character (recalls it by date, credits a
+  // settled hit / roasts a settled miss, needles an open call). Read-only — no new memory is written.
+  window.recallMemory = async function (i) {
+    const m = (MEM_LAST || [])[i];
+    const box = $('il-memreact-' + i);
+    if (!m || !box) return;
+    box.classList.add('on');
+    box.innerHTML = '<span class="inlet__spin">inlet\'s remembering…</span>';
+    try {
+      const out = await api('/recall-memory', { handle: S.handle, blob_id: m.blob_id || null, text: m.blob_id ? null : m.text });
+      box.innerHTML = '<span class="inlet__memreactwho">inlet</span><span class="inlet__memreacttxt">' + esc(out.reply) + '</span>';
+    } catch (e) {
+      box.innerHTML = '<span class="inlet__muted">Could not recall: ' + esc(e.message) + '</span>';
+    }
+  };
+
   async function refreshMemory() {
     try {
       const out = await api('/memories', { handle: S.handle });
@@ -523,7 +543,7 @@
       const el = $('il-mems');
       if (!out.memories || !out.memories.length) { el.innerHTML = '<span class="inlet__muted">Nothing remembered yet. Tell it a prediction.</span>'; return; }
       el.innerHTML = '';
-      for (const m of out.memories) {
+      out.memories.forEach(function (m, i) {
         const d = document.createElement('div'); d.className = 'inlet__mem';
         let h = '<div class="inlet__memtext">';
         if (m.source === 'settlement') h += '<span class="inlet__chip ' + (m.verdict === 'hit' ? 'hit' : 'miss') + '">' + (m.verdict === 'hit' ? 'HIT' : 'MISS') + '</span>';
@@ -531,11 +551,13 @@
         h += esc(m.text) + '</div><div class="inlet__memmeta">';
         if (m.blob_id) h += blobChip(m.blob_id);
         if (m.at) h += (m.blob_id ? ' · ' : '') + esc(new Date(m.at).toLocaleString());
+        h += '<button class="inlet__recall" onclick="recallMemory(' + i + ')" title="Make inlet react to this memory">↩ Recall</button>';
         if (m.text.includes('SETTLED MISS') && m.text.includes('AGENT') && m.blob_id) {
           h += '<button class="ghost tiny" style="margin-left:8px; border:1px solid var(--danger); color:var(--danger); font-weight:bold;" onclick="pullReceipt(\'' + esc(m.blob_id) + '\')">🧾 Pull Walrus Receipt</button>';
         }
-        h += '</div>'; d.innerHTML = h; el.appendChild(d);
-      }
+        h += '</div><div class="inlet__memreact" id="il-memreact-' + i + '"></div>';
+        d.innerHTML = h; el.appendChild(d);
+      });
     } catch (e) { $('il-mems').innerHTML = '<span class="inlet__muted">Could not load memory: ' + esc(e.message) + '</span>'; }
   }
 

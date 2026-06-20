@@ -711,6 +711,59 @@ app.post('/api/memories', (req, res) => {
   });
 });
 
+// "Recall this memory": the user taps one stored memory and inlet reacts to THAT line in character
+// — recalling it by date, crediting a settled hit or roasting a settled miss with the real score,
+// or needling an open prediction. Read-only on purpose: it reads an existing Walrus-backed memory
+// and never writes a new one, so tapping it costs one cheap LLM call and zero durable writes.
+app.post('/api/recall-memory', rateLimit, async (req, res) => {
+  const totalStart = performance.now();
+  try {
+    const { handle, blob_id, text } = req.body || {};
+    if (!handle) return res.status(400).json({ error: 'handle is required' });
+    if (nsFor(handle) === SELF_NS) return res.status(400).json({ error: 'that name belongs to the agent itself — pick another' });
+    const ns = nsFor(handle);
+    const entries = log[ns] || [];
+    const mem = blob_id ? entries.find((e) => e.blob_id === blob_id) : text ? entries.find((e) => e.text === text) : null;
+    if (!mem) return res.status(404).json({ error: 'memory not found for this handle' });
+
+    const record = computeRecord(entries);
+    const when = mem.at
+      ? new Date(mem.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+      : 'a while back';
+    const verdictNote =
+      mem.source === 'settlement'
+        ? mem.verdict === 'hit'
+          ? 'This one already SETTLED as a HIT — give brief, insufferably smug credit.'
+          : 'This one already SETTLED as a MISS — roast it, leaning on the real score in the memory text.'
+        : mem.source === 'panel'
+          ? 'This is a pundit-panel note — react to the take, do not treat it as the user\'s own prediction.'
+          : 'This is an unsettled prediction or opinion — needle them about it and dare reality to prove them wrong.';
+
+    const sys =
+      'You are inlet, an arrogant World Cup 2026 prediction Oracle with perfect, receipts-on-chain memory and a sharp tongue. ' +
+      'The user tapped ONE of their own stored memories to make you react to it. React to THAT memory only, in your cocky ' +
+      `football-slang voice. Open by recalling it by its date ("${when}") so it lands like a receipt, not a guess. ${verdictNote} ` +
+      'Two or three punchy sentences. Plain text — no markdown, no lists, no preamble. Never invent details beyond the memory ' +
+      'text and the record below.';
+    const user =
+      `The memory (stored ${when}${mem.blob_id ? `, Walrus blob ${mem.blob_id}` : ''}):\n"${mem.text}"\n\n` +
+      `Their authoritative settled record is ${record.hits}-${record.misses} (${record.settled} settled). Now react.`;
+
+    const reply = (await llmChat([
+      { role: 'system', content: sys },
+      { role: 'user', content: user },
+    ], { maxTokens: 170 })).trim();
+
+    res.json({
+      reply,
+      memory: { text: mem.text, at: mem.at || null, blob_id: mem.blob_id || null, source: mem.source || null, verdict: mem.verdict || null },
+      latency: { total_ms: msSince(totalStart) },
+    });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
 // inlet's evolving model of the user (the "dossier"), with its earliest and latest versions so the
 // UI can show a genuine before/after: inlet on day one vs inlet now. Walrus is the source of truth;
 // this mirror keeps the versions in order for instant display.

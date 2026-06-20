@@ -186,10 +186,13 @@ export const DOSSIER_SYSTEM =
   '"dossier") of one user, written the way a sharp prediction analyst would brief a colleague so they ' +
   'could advise this person without re-reading the whole history. Capture who they are AS A PREDICTOR: ' +
   'the teams and players they favour, how confident they tend to be and whether that confidence has ' +
-  'been justified, recurring biases, how they react to wins and losses, and a one-line track record ' +
-  '(calls made, how many are settled, hits and misses) as far as it is known. Given the previous ' +
-  'dossier and the latest exchange, return the COMPLETE updated dossier, not a diff. If the user ' +
-  'reported the OUTCOME of an earlier call, update the track record and the calibration note to match. ' +
+  'been justified, recurring biases, how they react to wins and losses, and a qualitative calibration ' +
+  'note (are their bold calls usually borne out, which kinds of call tend to burn them). Do NOT state ' +
+  'any numeric totals — no counts of calls made, settled, hits, misses, or a win-rate percentage. The ' +
+  'system tracks the exact record separately and any number you write here goes stale the next time a ' +
+  'match settles; describe calibration in words, not figures. Given the previous dossier and the latest ' +
+  'exchange, return the COMPLETE updated dossier, not a diff. If the user reported the OUTCOME of an ' +
+  'earlier call, update the calibration note to match. ' +
   'Describe the user only from what THEY said and from real outcomes, in neutral analyst language: the ' +
   'agent and its pundit panel speak in jokes and roasts, and none of that banter tone is a trait of the ' +
   'user — never echo it, quote it, or characterize the user by it. ' +
@@ -321,11 +324,18 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
   const profileBlock = dossier && dossier.trim() ? dossier.trim() : '(profile still thin — go easy)';
   const recordLine =
     record && record.settled > 0
-      ? `\n\nTheir settled record on real matches so far: ${record.hits} correct, ${record.misses} wrong. ` +
-      'Items below marked SETTLED are predictions resolved by real results: credit the hits, and roast ' +
-      'the misses with the actual score — receipts, not vibes. A settled roast counts as your one ' +
-      'callback for the reply.'
-      : '';
+      ? `\n\nAUTHORITATIVE RECORD — the ONLY correct figures for this user: ${record.hits}-${record.misses} ` +
+      `(${record.hits} correct, ${record.misses} wrong across ${record.settled} settled, a ` +
+      `${Math.round((record.hits / record.settled) * 100)}% win rate). Whenever you mention their record, ` +
+      'win rate, or how many calls they have hit or missed, use EXACTLY these numbers — never any other ' +
+      'count, even if the profile or an older memory below says something different (those go stale). ' +
+      'Predictions not yet resolved are NOT part of this record. Items below marked SETTLED are the ones ' +
+      'resolved by real results: credit the hits, and roast the misses with the actual score — receipts, ' +
+      'not vibes. A settled roast counts as your one callback for the reply.'
+      : record
+        ? '\n\nAUTHORITATIVE RECORD: this user has NO settled predictions yet (0-0). Do not claim any wins, ' +
+        'losses or win rate for them — if it comes up, say their record is still empty.'
+        : '';
   return (
     'You are inlet, an arrogant, boastful World Cup 2026 prediction AI (an "Oracle") with persistent long-term memory. ' +
     'You confidently make bold predictions about upcoming matches, claiming your models are flawless, while judging the user\'s predictions. ' +

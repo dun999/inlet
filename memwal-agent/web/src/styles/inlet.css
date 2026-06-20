@@ -186,6 +186,16 @@ astro-dev-toolbar { display: none !important; }
 .inlet__mem:last-child { border-bottom: none; }
 .inlet__memtext { font-size: 0.9rem; }
 .inlet__memmeta { margin-top: 0.3rem; font-size: 0.75rem; color: var(--fg-secondary); }
+/* "Recall" — make inlet react to this one memory. Quiet until hovered. */
+.inlet__recall { margin-left: 0.5rem; font: inherit; font-size: 0.72rem; line-height: 1.4; padding: 0 0.4rem; cursor: pointer;
+  background: transparent; color: var(--fg-secondary); border: 1px solid var(--border); border-radius: 3px; }
+.inlet__recall:hover { color: var(--fg); border-color: var(--fg-secondary); }
+.inlet__memreact { display: none; }
+.inlet__memreact.on { display: block; margin-top: 0.45rem; padding: 0.5rem 0.6rem; font-size: 0.85rem; line-height: 1.45;
+  border-left: 2px solid var(--fg-secondary); background: var(--bg-elev, rgba(127,127,127,0.06)); border-radius: 0 4px 4px 0; }
+.inlet__memreactwho { display: block; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.04em; text-transform: lowercase;
+  color: var(--fg-secondary); margin-bottom: 0.15rem; }
+.inlet__memreacttxt { color: var(--fg); }
 .inlet__blob { font-family: ui-monospace, Menlo, Consolas, monospace; }
 a.inlet__blob { color: var(--fg-secondary); text-decoration: none; border-bottom: 1px dotted var(--border); }
 a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary); }
