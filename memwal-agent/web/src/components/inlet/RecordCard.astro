@@ -1,13 +1,24 @@
 <section class="ilcard" id="il-card-lb" data-card="lb" aria-label="The record">
   <header class="ilcard__head"><span class="ilcard__title">The Record</span></header>
   <div class="ilcard__body">
-    <div class="inlet__railcap">Everyone's settled record. Predictions are judged automatically as the real matches finish — no self-reporting. Inlet plays too: it puts its own pick on the record before each kickoff and is judged by the same settler.</div>
-    <div class="inlet__lb" id="il-lb"><span class="inlet__muted">Nothing settled yet. Records appear as real matches end.</span></div>
+    <div class="inlet__lbtabs" role="tablist" aria-label="Leaderboard">
+      <button class="inlet__lbtab is-on" id="il-lbtab-players" role="tab" aria-selected="true" type="button">Players</button>
+      <button class="inlet__lbtab" id="il-lbtab-agents" role="tab" aria-selected="false" type="button">AI Models</button>
+    </div>
 
-    <div class="inlet__agentsec">
-      <div class="inlet__agenthead">Agent · AI models on the record</div>
-      <div class="inlet__railcap">Four AI models each make their own pre-match pick, judged by the same settler. Win rate only — each learns from its own past calls stored on Walrus, and never sees the others. Tap a model for its picks.</div>
-      <div class="inlet__agents" id="il-agents"><span class="inlet__muted">Loading models…</span></div>
+    <div class="inlet__lbscroll">
+      <!-- Players leaderboard -->
+      <div class="inlet__lbpanel is-on" id="il-lbpanel-players" role="tabpanel">
+        <div class="inlet__railcap">Everyone's settled record. Predictions are judged automatically as the real matches finish — no self-reporting. Inlet plays too: it puts its own pick on the record before each kickoff and is judged by the same settler.</div>
+        <div class="inlet__lb" id="il-lb"><span class="inlet__muted">Nothing settled yet. Records appear as real matches end.</span></div>
+      </div>
+
+      <!-- AI models leaderboard -->
+      <div class="inlet__lbpanel" id="il-lbpanel-agents" role="tabpanel" hidden>
+        <div class="inlet__railcap">Four AI models each make their own pre-match pick, judged by the same settler. Win rate only — each learns from its own past calls stored on Walrus, and never sees the others. Tap a model for its full card.</div>
+        <div class="inlet__agents" id="il-agents"><span class="inlet__muted">Loading models…</span></div>
+        <div class="inlet__agentdetail" id="il-agentdetail" hidden></div>
+      </div>
     </div>
   </div>
 </section>

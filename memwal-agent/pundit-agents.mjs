@@ -25,10 +25,22 @@ const STATE_FILE = path.join(DATA_DIR, 'agent-pundit.json');
 
 // The panel. Model ids verified against swiftrouter's live /models.
 export const AGENT_MODELS = [
-  { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6' },
-  { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6' },
-  { slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528' },
-  { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash' },
+  {
+    slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', maker: 'Anthropic',
+    blurb: 'The heavyweight of Anthropic\'s Claude family — its most capable model, built for deep reasoning and weighing many factors before committing to a call.',
+  },
+  {
+    slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', maker: 'Anthropic',
+    blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse that trades a little of Opus\'s depth for speed.',
+  },
+  {
+    slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', maker: 'DeepSeek',
+    blurb: 'DeepSeek\'s open reasoning model — it thinks step by step out loud before it locks in an answer.',
+  },
+  {
+    slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek',
+    blurb: 'DeepSeek\'s lightweight speed model — quick, cheap calls that favour fast instinct over long deliberation.',
+  },
 ];
 export const agentNsFor = (slug) => `agent:${slug}`;
 export const isAgentNs = (ns) => String(ns || '').startsWith('agent:');
@@ -204,7 +216,11 @@ export function agentBoard(log) {
       slug: am.slug,
       label: am.label,
       model: am.model,
+      maker: am.maker,
+      blurb: am.blurb,
       wr: rec.settled ? Math.round((rec.hits / rec.settled) * 100) : null,
+      hits: rec.hits,
+      misses: rec.misses,
       settled: rec.settled,
       picks,
     };
@@ -222,7 +238,12 @@ export function agentPicks(log, slug) {
     source: e.source || null,
     verdict: e.verdict || null,
   }));
-  return { slug: am.slug, label: am.label, model: am.model, entries };
+  const rec = computeRecord(log[agentNsFor(am.slug)] || []);
+  return {
+    slug: am.slug, label: am.label, model: am.model, maker: am.maker, blurb: am.blurb,
+    wr: rec.settled ? Math.round((rec.hits / rec.settled) * 100) : null,
+    hits: rec.hits, misses: rec.misses, settled: rec.settled, entries,
+  };
 }
 
 // Map a free-text alias from chat ("opus", "deepseek r1", "v4 flash") to a model, or null.

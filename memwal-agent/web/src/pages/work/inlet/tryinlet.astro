@@ -41,9 +41,18 @@ import PersonaDetail from '../../../components/inlet/PersonaDetail.astro';
   <div class="tryhead">
     <h1>Inlet</h1>
     <span class="tryhead__who" id="il-whorow" hidden>
-      <span class="who__avatar" id="il-who-ini" aria-hidden="true"></span>
-      <span class="who__name" id="il-who"></span>
+      <button class="who__id" id="il-who-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Sharing settings">
+        <span class="who__avatar" id="il-who-ini" aria-hidden="true"></span>
+        <span class="who__name" id="il-who"></span>
+      </button>
       <button class="who__switch" id="il-switch" type="button" aria-label="Switch to a different name">Switch</button>
+      <div class="who__sharepop" id="il-sharepop" hidden>
+        <label class="who__sharerow">
+          <span>Share my memories</span>
+          <input type="checkbox" id="il-share-toggle" role="switch" />
+        </label>
+        <p class="who__sharehint">When on, other players can see your open calls on the spotlight. Off by default — your call.</p>
+      </div>
     </span>
   </div>
   <p class="tryhead__sub">A World Cup 2026 prediction assistant that remembers your predictions across sessions and brings them back. <a href="/work/inlet">About →</a></p>

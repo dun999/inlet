@@ -5,6 +5,7 @@
   const DEMO = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   let demoMem = [];
   let demoProfile = [];
+  let demoShare = false;
 
   // ~50 varied example memories so the local-preview Memories Map looks like a real
   // constellation. Reused team/player names create the shared-word links between nodes.
@@ -142,18 +143,27 @@
     }
     if (path === '/agents') {
       return { agents: [
-        { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', wr: 80, settled: 5, picks: 6 },
-        { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', wr: 67, settled: 6, picks: 7 },
-        { slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', wr: 60, settled: 5, picks: 6 },
-        { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', wr: 50, settled: 4, picks: 5 },
+        { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', maker: 'Anthropic', blurb: 'The heavyweight of Anthropic\'s Claude family — deep reasoning over fast instinct.', wr: 80, hits: 4, misses: 1, settled: 5, picks: 6 },
+        { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', maker: 'Anthropic', blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse.', wr: 67, hits: 4, misses: 2, settled: 6, picks: 7 },
+        { slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', maker: 'DeepSeek', blurb: 'DeepSeek\'s open reasoning model — thinks step by step before it commits.', wr: 60, hits: 3, misses: 2, settled: 5, picks: 6 },
+        { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek', blurb: 'DeepSeek\'s lightweight speed model — quick, cheap, instinctive calls.', wr: 50, hits: 2, misses: 2, settled: 4, picks: 5 },
       ] };
     }
     if (path === '/agent-picks') {
       var aslug = (body && body.slug) || 'opus';
-      return { slug: aslug, label: aslug, model: aslug, entries: [
-        { text: 'SETTLED HIT: AGENT PREDICTED "France beat Senegal" — France 3-1 Senegal on 2026-06-11.', source: 'settlement', verdict: 'hit', blob_id: 'demoAGENThit', at: dseed(7) },
-        { text: 'AGENT PREDICTED: Brazil edge Morocco in a tight one.', blob_id: 'demoAGENTopen', at: dseed(2) },
-      ] };
+      var ad = (demoApi('/agents').agents).find(function (x) { return x.slug === aslug; }) || {};
+      return {
+        slug: aslug, label: ad.label || aslug, model: ad.model || aslug, maker: ad.maker || '', blurb: ad.blurb || '',
+        wr: ad.wr == null ? null : ad.wr, hits: ad.hits || 0, misses: ad.misses || 0, settled: ad.settled || 0,
+        entries: [
+          { text: 'SETTLED HIT: AGENT PREDICTED "France beat Senegal" — France 3-1 Senegal on 2026-06-11.', source: 'settlement', verdict: 'hit', blob_id: 'demoAGENThit', at: dseed(7) },
+          { text: 'AGENT PREDICTED: Brazil edge Morocco in a tight one.', blob_id: 'demoAGENTopen', at: dseed(2) },
+        ],
+      };
+    }
+    if (path === '/sharing') {
+      if (body && typeof body.share === 'boolean') { demoShare = body.share; }
+      return { namespace: jsNs(S.handle || 'you'), share: demoShare, updated_at: new Date().toISOString() };
     }
     if (path === '/today') return { today: demoToday() };
     if (path === '/groups') return demoGroupTables();
@@ -268,6 +278,7 @@
       $('il-who').textContent = displayHandle(S.handle);
       $('il-who-ini').textContent = (S.handle[0] || '?').toUpperCase();
       $('il-whorow').hidden = false;
+      loadSharing();
       renderEmpty();
       buildDots();
       requestAnimationFrame(() => {
@@ -633,8 +644,9 @@
     }
   }
 
-  // The Agent board: four named AI models, win rate only. Each row expands to that model's own
-  // pick history with blob ids. Users can read these but never write an agent namespace.
+  // The Agent board: four named AI models, win rate only. Tap a row to open that model's full
+  // card (win rate, W–L, a one-line "who made it", and its pick history with blob ids). Users can
+  // read these but never write an agent namespace. Re-fetched on each view so WR stays current.
   async function loadAgents() {
     var el = $('il-agents'); if (!el) return;
     try {
@@ -643,33 +655,47 @@
       if (!rows.length) { el.innerHTML = '<span class="inlet__muted">No model picks yet.</span>'; return; }
       el.innerHTML = '';
       rows.forEach(function (a) {
-        var row = document.createElement('div'); row.className = 'inlet__agentrow';
+        var row = document.createElement('button'); row.type = 'button'; row.className = 'inlet__agentrow';
         var wr = a.wr == null ? '—' : a.wr + '%';
         row.innerHTML = '<span class="nm">' + esc(a.label) + '</span>'
           + '<span class="wr">' + wr + ' WR</span>'
-          + '<span class="ct">' + a.settled + ' settled</span>';
-        var hist = document.createElement('div'); hist.className = 'inlet__agenthist'; hist.hidden = true;
-        row.addEventListener('click', function () {
-          if (!hist.hidden) { hist.hidden = true; return; }
-          hist.hidden = false;
-          if (hist.dataset.loaded) return;
-          hist.dataset.loaded = '1';
-          loadAgentHistory(a.slug, hist);
-        });
-        el.appendChild(row); el.appendChild(hist);
+          + '<span class="ct">' + a.settled + ' settled</span>'
+          + '<span class="go" aria-hidden="true">›</span>';
+        row.addEventListener('click', function () { showAgentDetail(a.slug); });
+        el.appendChild(row);
       });
     } catch (e) {
       el.innerHTML = '<span class="inlet__muted">Could not load models: ' + esc(e.message) + '</span>';
     }
   }
-  async function loadAgentHistory(slug, host) {
-    host.innerHTML = '<span class="inlet__spin">Loading picks…</span>';
+  // The highlighted model card — replaces the list until you go back.
+  async function showAgentDetail(slug) {
+    var list = $('il-agents'), det = $('il-agentdetail'); if (!det) return;
+    if (list) list.hidden = true;
+    det.hidden = false;
+    det.innerHTML = '<span class="inlet__spin">Loading model…</span>';
     try {
       var out = await api('/agent-picks', { slug: slug });
-      var entries = (out && out.entries) || [];
-      if (!entries.length) { host.innerHTML = '<span class="inlet__muted">No picks on record yet.</span>'; return; }
-      host.innerHTML = '';
-      entries.forEach(function (e) {
+      var wr = out.wr == null ? '—' : out.wr + '%';
+      var entries = (out.entries || []);
+      var h = '<button class="inlet__agentback" id="il-agentback" type="button">‹ All models</button>'
+        + '<div class="inlet__agentcard">'
+        + '<div class="inlet__agentname">' + esc(out.label) + '</div>'
+        + '<div class="inlet__agentmaker">' + esc(out.maker || '') + (out.model ? ' · ' + esc(out.model) : '') + '</div>'
+        + '<div class="inlet__agentstats">'
+        + '<div class="st"><span class="v">' + wr + '</span><span class="k">win rate</span></div>'
+        + '<div class="st"><span class="v">' + (out.hits || 0) + '–' + (out.misses || 0) + '</span><span class="k">W–L</span></div>'
+        + '<div class="st"><span class="v">' + (out.settled || 0) + '</span><span class="k">settled</span></div>'
+        + '</div>'
+        + (out.blurb ? '<div class="inlet__agentblurb">' + esc(out.blurb) + '</div>' : '')
+        + '<div class="inlet__agenthistlabel">Picks on record</div>'
+        + '<div class="inlet__agenthist" id="il-agenthist2"></div>'
+        + '</div>';
+      det.innerHTML = h;
+      var back = $('il-agentback'); if (back) back.addEventListener('click', hideAgentDetail);
+      var host = $('il-agenthist2');
+      if (!entries.length) { host.innerHTML = '<span class="inlet__muted">No picks on record yet.</span>'; }
+      else entries.forEach(function (e) {
         var d = document.createElement('div'); d.className = 'h';
         var chip = e.source === 'settlement'
           ? '<span class="inlet__chip ' + (e.verdict === 'hit' ? 'hit' : 'miss') + '">' + (e.verdict === 'hit' ? 'HIT' : 'MISS') + '</span>'
@@ -681,7 +707,47 @@
         host.appendChild(d);
       });
     } catch (e) {
-      host.innerHTML = '<span class="inlet__muted">Could not load picks: ' + esc(e.message) + '</span>';
+      det.innerHTML = '<button class="inlet__agentback" id="il-agentback" type="button">‹ All models</button>'
+        + '<span class="inlet__muted">Could not load model: ' + esc(e.message) + '</span>';
+      var b2 = $('il-agentback'); if (b2) b2.addEventListener('click', hideAgentDetail);
+    }
+  }
+  function hideAgentDetail() {
+    var list = $('il-agents'), det = $('il-agentdetail');
+    if (det) { det.hidden = true; det.innerHTML = ''; }
+    if (list) list.hidden = false;
+  }
+  // Players ⇄ AI Models segmented toggle inside the Record card — one board at a time.
+  function lbTab(which) {
+    var isAgents = which === 'agents';
+    var pp = $('il-lbpanel-players'), pa = $('il-lbpanel-agents');
+    var tp = $('il-lbtab-players'), ta = $('il-lbtab-agents');
+    if (!pp || !pa) return;
+    pp.hidden = isAgents; pp.classList.toggle('is-on', !isAgents);
+    pa.hidden = !isAgents; pa.classList.toggle('is-on', isAgents);
+    if (tp) { tp.classList.toggle('is-on', !isAgents); tp.setAttribute('aria-selected', String(!isAgents)); }
+    if (ta) { ta.classList.toggle('is-on', isAgents); ta.setAttribute('aria-selected', String(isAgents)); }
+    if (isAgents) { hideAgentDetail(); loadAgents(); }
+    else if (!LOADED.lb) { LOADED.lb = true; loadLeaderboard(); }
+  }
+
+  // Shared-memories preference. The choice lives server-side (per namespace), so it survives a
+  // refresh: we read it whenever the identity is shown and reflect it in the toggle.
+  async function loadSharing() {
+    var t = $('il-share-toggle'); if (!t || !S.handle) return;
+    try {
+      var out = await api('/sharing', { handle: S.handle });
+      t.checked = !!(out && out.share);
+    } catch (e) { /* leave the toggle as-is on error */ }
+  }
+  async function setSharingPref(on) {
+    if (!S.handle) return;
+    var t = $('il-share-toggle');
+    try {
+      var out = await api('/sharing', { handle: S.handle, share: !!on });
+      if (t && out) t.checked = !!out.share; // confirm against what the server stored
+    } catch (e) {
+      if (t) t.checked = !on; // revert the UI if the write failed
     }
   }
 
@@ -1281,7 +1347,13 @@
     var cards = stageCards(); var key = cards[i] && cards[i].dataset.card;
     if (key === 'groups' && !S.groups) loadGroups();
     if (key === 'prof' && !LOADED.prof) { LOADED.prof = true; renderPersonaIntro(); }
-    if (key === 'lb' && !LOADED.lb) { LOADED.lb = true; loadLeaderboard(); loadAgents(); }
+    if (key === 'lb') {
+      if (!LOADED.lb) { LOADED.lb = true; loadLeaderboard(); }
+      // Refresh the agent board every time the card comes forward so a win rate that
+      // settled while you were elsewhere shows up without a manual reload.
+      var ta = $('il-lbtab-agents');
+      if (ta && ta.classList.contains('is-on')) loadAgents();
+    }
     if (key !== 'mem') closeMemMap();
   }
 
@@ -1430,6 +1502,14 @@
   $('il-memflip-btn').addEventListener('click', function () { setMemFlip(true); });
   $('il-memflip-back').addEventListener('click', function () { setMemFlip(false); });
   $('il-switch').addEventListener('click', switchUser);
+  // Record card: Players ⇄ AI Models toggle.
+  if ($('il-lbtab-players')) $('il-lbtab-players').addEventListener('click', function () { lbTab('players'); });
+  if ($('il-lbtab-agents')) $('il-lbtab-agents').addEventListener('click', function () { lbTab('agents'); });
+  // Identity: tap the name to reveal the shared-memories toggle (sits beside Switch).
+  if ($('il-who-btn')) $('il-who-btn').addEventListener('click', function () {
+    var pop = $('il-sharepop'); if (pop) pop.hidden = !pop.hidden;
+  });
+  if ($('il-share-toggle')) $('il-share-toggle').addEventListener('change', function () { setSharingPref(this.checked); });
   $('il-persona-go').addEventListener('click', revealPersona);
   $('il-persona-back').addEventListener('click', closePersona);
   // 3-card series: click a card to open its full text over a blurred backdrop
