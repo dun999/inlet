@@ -350,6 +350,25 @@ a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary)
 .inlet__lbrow.me { background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 8px; }
 .inlet__lbrow.me .rk, .inlet__lbrow.me .nm, .inlet__lbrow.me .wl { font-weight: 700; color: var(--ink); }
 
+/* Agent board — four named AI models inside the Record card, win-rate only, each row expands
+   to that model's pick history with blob ids. */
+.inlet__agentsec { margin-top: 1.1rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
+.inlet__agenthead { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.04em; font-size: 0.72rem; color: var(--ink-2); margin-bottom: 0.4rem; }
+.inlet__agents { padding: 0 4px; }
+.inlet__agentrow {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline;
+  column-gap: 0.7rem; padding: 0.5rem 0.6rem; border-radius: 8px; cursor: pointer;
+  transition: background .15s ease;
+}
+.inlet__agentrow:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.inlet__agentrow .nm { font-family: var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlet__agentrow .wr { font-family: var(--font-display); letter-spacing: 0.03em; color: var(--ink); }
+.inlet__agentrow .ct { font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-2); white-space: nowrap; }
+.inlet__agenthist { padding: 0.1rem 0.6rem 0.5rem; }
+.inlet__agenthist .h { font-size: 0.82rem; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
+.inlet__agenthist .h:last-child { border-bottom: none; }
+.inlet__agenthist .inlet__memmeta { margin-top: 0.25rem; font-size: 0.72rem; color: var(--fg-secondary); }
+
 /* Empty state inside the chat: explains the product and seeds the demo */
 .inlet__empty { margin: auto; max-width: 30rem; }
 .inlet__emptytext { font-size: 0.9rem; color: var(--fg-secondary); margin-bottom: 0.9rem; }

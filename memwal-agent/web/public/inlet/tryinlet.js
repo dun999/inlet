@@ -136,6 +136,21 @@
         { name: 'alex', hits: 0, misses: 1, settled: 1, memories: 3 },
       ] };
     }
+    if (path === '/agents') {
+      return { agents: [
+        { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', wr: 80, settled: 5, picks: 6 },
+        { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', wr: 67, settled: 6, picks: 7 },
+        { slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', wr: 60, settled: 5, picks: 6 },
+        { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', wr: 50, settled: 4, picks: 5 },
+      ] };
+    }
+    if (path === '/agent-picks') {
+      var aslug = (body && body.slug) || 'opus';
+      return { slug: aslug, label: aslug, model: aslug, entries: [
+        { text: 'SETTLED HIT: AGENT PREDICTED "France beat Senegal" — France 3-1 Senegal on 2026-06-11.', source: 'settlement', verdict: 'hit', blob_id: 'demoAGENThit', at: dseed(7) },
+        { text: 'AGENT PREDICTED: Brazil edge Morocco in a tight one.', blob_id: 'demoAGENTopen', at: dseed(2) },
+      ] };
+    }
     if (path === '/today') return { today: demoToday() };
     if (path === '/groups') return demoGroupTables();
     if (path === '/scout') {
@@ -451,6 +466,12 @@
       const out = await api('/chat', { handle: S.handle, message: text, history: S.history.slice(-12) });
       revealBubble(pend.querySelector('.inlet__bubble'), out.reply);
       S.history.push({ role: 'assistant', content: out.reply });
+      // Relayed model pick ("ask opus to predict"): show the model + its blob receipt under the reply.
+      if (out.agent_pick_used) {
+        const a = out.agent_pick_used;
+        const sv = addSaved(pend, '');
+        sv.innerHTML = '📌 ' + esc(a.label) + (a.blob_id ? ' · on Walrus · ' + blobChip(a.blob_id) : ' · saving to Walrus…');
+      }
       if (out.stored && out.stored.blob_id) { const sv = addSaved(userNode, ''); sv.innerHTML = 'Saved to Walrus · ' + blobChip(out.stored.blob_id); }
       else if (out.store_pending) {
         const savedNote = addSaved(userNode, 'Saving to Walrus…');
@@ -587,6 +608,58 @@
       });
     } catch (e) {
       el.innerHTML = '<span class="inlet__muted">Could not load standings: ' + esc(e.message) + '</span>';
+    }
+  }
+
+  // The Agent board: four named AI models, win rate only. Each row expands to that model's own
+  // pick history with blob ids. Users can read these but never write an agent namespace.
+  async function loadAgents() {
+    var el = $('il-agents'); if (!el) return;
+    try {
+      var out = await api('/agents', {});
+      var rows = (out && out.agents) || [];
+      if (!rows.length) { el.innerHTML = '<span class="inlet__muted">No model picks yet.</span>'; return; }
+      el.innerHTML = '';
+      rows.forEach(function (a) {
+        var row = document.createElement('div'); row.className = 'inlet__agentrow';
+        var wr = a.wr == null ? '—' : a.wr + '%';
+        row.innerHTML = '<span class="nm">' + esc(a.label) + '</span>'
+          + '<span class="wr">' + wr + ' WR</span>'
+          + '<span class="ct">' + a.settled + ' settled</span>';
+        var hist = document.createElement('div'); hist.className = 'inlet__agenthist'; hist.hidden = true;
+        row.addEventListener('click', function () {
+          if (!hist.hidden) { hist.hidden = true; return; }
+          hist.hidden = false;
+          if (hist.dataset.loaded) return;
+          hist.dataset.loaded = '1';
+          loadAgentHistory(a.slug, hist);
+        });
+        el.appendChild(row); el.appendChild(hist);
+      });
+    } catch (e) {
+      el.innerHTML = '<span class="inlet__muted">Could not load models: ' + esc(e.message) + '</span>';
+    }
+  }
+  async function loadAgentHistory(slug, host) {
+    host.innerHTML = '<span class="inlet__spin">Loading picks…</span>';
+    try {
+      var out = await api('/agent-picks', { slug: slug });
+      var entries = (out && out.entries) || [];
+      if (!entries.length) { host.innerHTML = '<span class="inlet__muted">No picks on record yet.</span>'; return; }
+      host.innerHTML = '';
+      entries.forEach(function (e) {
+        var d = document.createElement('div'); d.className = 'h';
+        var chip = e.source === 'settlement'
+          ? '<span class="inlet__chip ' + (e.verdict === 'hit' ? 'hit' : 'miss') + '">' + (e.verdict === 'hit' ? 'HIT' : 'MISS') + '</span>'
+          : '';
+        var clean = String(e.text || '').replace(/^AGENT PREDICTED:?\s*/i, '');
+        var meta = e.blob_id ? blobChip(e.blob_id) : '';
+        if (e.at) meta += (meta ? ' · ' : '') + esc(new Date(e.at).toLocaleDateString());
+        d.innerHTML = '<div>' + chip + esc(clean) + '</div>' + (meta ? '<div class="inlet__memmeta">' + meta + '</div>' : '');
+        host.appendChild(d);
+      });
+    } catch (e) {
+      host.innerHTML = '<span class="inlet__muted">Could not load picks: ' + esc(e.message) + '</span>';
     }
   }
 
@@ -1186,7 +1259,7 @@
     var cards = stageCards(); var key = cards[i] && cards[i].dataset.card;
     if (key === 'groups' && !S.groups) loadGroups();
     if (key === 'prof' && !LOADED.prof) { LOADED.prof = true; renderPersonaIntro(); }
-    if (key === 'lb' && !LOADED.lb) { LOADED.lb = true; loadLeaderboard(); }
+    if (key === 'lb' && !LOADED.lb) { LOADED.lb = true; loadLeaderboard(); loadAgents(); }
     if (key !== 'mem') closeMemMap();
   }
 

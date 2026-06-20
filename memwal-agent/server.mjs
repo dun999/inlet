@@ -35,6 +35,14 @@ import { tierEnabled, tierRecall, tierWrite } from './memtier.mjs';
 import { spotlight, getSharing, setSharing, buildSpotlightContext } from './spotlight.mjs';
 import { createWriteQueue } from './writequeue.mjs';
 import { mint as mintAgentKey, nsForToken } from './agentkeys.mjs';
+import {
+  agentPredictDue,
+  agentPickForNext,
+  agentBoard,
+  agentPicks,
+  resolveAgentAlias,
+  isAgentNs,
+} from './pundit-agents.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -73,9 +81,12 @@ function appendLog(ns, entry) {
   fs.writeFileSync(LOG_FILE, JSON.stringify(log));
 }
 
-// Serialized durable-write queue for the agent-to-agent API. A landed write mirrors into the
-// same display log as every other path, so /memories, recall-freshness and settlement all see
-// externally-saved memories identically to ones made in chat.
+// One serialized durable-write queue for EVERY path. All users' memories live under a single
+// MemWalAccount (one Sui owned object), so parallel rememberAndWait calls contend on it and the
+// relayer dry-run fails; draining writes one at a time account-wide is what keeps 20+ concurrent
+// saves correct. A landed write mirrors into the same display log as every other path. `source`
+// is only set when the caller provides one — predictions must stay source-less so the settler
+// still treats them as candidates; settlements pass their verdict through.
 const writeQueue = createWriteQueue({
   memwal,
   onLanded: ({ ns, item, result, meta, pending }) =>
@@ -84,10 +95,18 @@ const writeQueue = createWriteQueue({
       blob_id: result?.blob_id || null,
       id: result?.id || null,
       at: item.at,
-      source: meta?.source || 'agent-api',
+      ...(meta?.source ? { source: meta.source } : {}),
+      ...(meta?.verdict ? { verdict: meta.verdict } : {}),
       pending: Boolean(pending),
     }),
 });
+
+// Single durable write, serialized account-wide through the queue. The mirror entry is written by
+// the queue's onLanded once the blob lands (or as pending, which the retryPendingWrites sweep
+// later backfills). `at` lets a caller keep the mirror timestamp it already returned to a client.
+function durableWrite(ns, text, { at = new Date().toISOString(), source, verdict } = {}) {
+  return writeQueue.enqueue(ns, [text], { at, ...(source ? { source } : {}), ...(verdict ? { verdict } : {}) });
+}
 
 // Last time each user was seen, so the away-digest knows what is "new to them".
 let lastSeen = {};
@@ -109,26 +128,14 @@ function latestDossier(ns) {
 
 // Persist a clean fact to Walrus in the background and reflect it in the display mirror once it
 // lands. Kept off the reply path so a slow mainnet write (tens of seconds) never delays the answer.
-async function storeMemoryFlow(ns, toStore, at) {
-  // Hot tier gets the memory immediately (recallable on the next turn); the Walrus write
-  // below remains the permanence path and the only one whose failure matters.
+// The durable write goes through the shared serialized queue, so several users saving at once
+// can't contend on the single MemWalAccount; the mirror entry keeps `at` so the chat turn's
+// returned `stored_at` matches the row the UI polls for.
+function storeMemoryFlow(ns, toStore, at) {
+  // Hot tier gets the memory immediately (recallable on the next turn); the queued Walrus write
+  // remains the permanence path, and retryPendingWrites backfills any that land as pending.
   if (tierEnabled()) tierWrite(ns, toStore, { at }).catch(() => { });
-  for (let attempt = 0; attempt <= 3; attempt++) {
-    try {
-      const r = await memwal.rememberAndWait(toStore, ns, { timeoutMs: 120_000 });
-      appendLog(ns, { text: toStore, blob_id: r?.blob_id || null, id: r?.id || null, at });
-      return;
-    } catch (e) {
-      const isLast = attempt === 3;
-      if (!isLast) {
-        console.warn(`[store] attempt ${attempt + 1}/4 failed for ns=${ns}, retrying in ${2 ** attempt}s:`, String(e?.message || e));
-        await new Promise((r) => setTimeout(r, (2 ** attempt) * 1000));
-      } else {
-        console.warn(`[store] all 4 attempts exhausted for ns=${ns}, marking pending:`, String(e?.message || e));
-        appendLog(ns, { text: toStore, blob_id: null, id: null, at, pending: true });
-      }
-    }
-  }
+  durableWrite(ns, toStore, { at });
 }
 
 // Rebuild the dossier from the turn that just happened and store the new version on Walrus. Runs in
@@ -413,7 +420,7 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
 
   // Clean up "Required Text:" and "**Required Text:**" prefixes to make response natural
   reply = reply.replace(/(?:\*\*|\*|__|_)?Required\s+Text:?(?:\*\*|\*|__|_)?\s*/gi, '').trim();
-  if (toStore) storeMemoryFlow(ns, toStore, at).catch(() => { });
+  if (toStore) storeMemoryFlow(ns, toStore, at);
   queueDossierUpdate(ns, handle, message, reply, toStore);
   touchSeen(ns);
 
@@ -605,12 +612,18 @@ async function pollAndSettle({ force = false } = {}) {
       console.warn('[results] fixtures sync failed:', String(e?.message || e));
       matches = loadFixtures().matches;
     }
-    // The agent's own pre-kickoff picks land before settlement, so today's predictions
-    // are on the record (and on Walrus) ahead of the matches that will judge them.
+    // The agents' own pre-kickoff picks land before settlement, so today's predictions are on
+    // the record (and on Walrus) ahead of the matches that will judge them. Both the self-agent
+    // and the four named model-agents write through the shared queue.
     try {
-      await selfPredictDue({ memwal, log, appendLog });
+      await selfPredictDue({ memwal, log, appendLog, enqueueWrite: durableWrite });
     } catch (e) {
       console.warn('[self-pundit]', String(e?.message || e));
+    }
+    try {
+      await agentPredictDue({ memwal, log, appendLog, enqueueWrite: durableWrite });
+    } catch (e) {
+      console.warn('[agent-pundit]', String(e?.message || e));
     }
     const fresh = unseenFinished(matches);
     const recorded = [];
@@ -643,11 +656,41 @@ app.use(express.static(path.join(__dirname, 'public')));
 app.get('/health', (_req, res) => res.json({ status: 'ok', pending_walrus_writes: pendingCount() }));
 
 // recall -> LLM (grounded on memory + real results) -> remember the new turn on Walrus Memory.
+// "Ask opus to predict" relay. When a user names a model AND asks for a pick, we relay that
+// model's pick for the next fixture instead of running the normal chat turn — which means NO main
+// LLM call, and (when the model already called this match) NO model call either: the pick is read
+// straight from its Walrus-backed namespace, with the blob id as proof.
+const AGENT_ASK_RE = /\b(predict|prediction|pick|picks|call|calls|choose|chooses|going for|back(?:ing)?|who (?:will|do you think|to) win|what (?:country|team))\b/i;
+async function maybeAgentPickReply(message) {
+  const am = resolveAgentAlias(message);
+  if (!am || !AGENT_ASK_RE.test(message)) return null;
+  const out = await agentPickForNext({ memwal, log, appendLog, enqueueWrite: durableWrite, slug: am.slug });
+  if (!out) return null;
+  const base = { memories_used: [], spotlight_used: [], stored: null, store_pending: false, dossier_used: null };
+  if (!out.match) {
+    return { ...base, reply: `No upcoming match to call right now — ${am.label} will weigh in before the next kickoff.`, agent_pick_used: null };
+  }
+  const m = out.match;
+  const pickText = out.entry ? out.entry.text.replace(/^AGENT\s+PREDICTED:?\s*/i, '') : null;
+  const reply = pickText
+    ? `Okay — I asked ${am.label} about ${m.home} vs ${m.away}. Its call: ${pickText}${out.fresh ? '' : ' (already on its record).'}`
+    : `${am.label} couldn't be reached for ${m.home} vs ${m.away} right now — try again shortly.`;
+  return {
+    ...base,
+    reply,
+    agent_pick_used: out.entry
+      ? { slug: am.slug, label: am.label, text: out.entry.text, blob_id: out.entry.blob_id || null }
+      : null,
+  };
+}
+
 app.post('/api/chat', rateLimit, async (req, res) => {
   try {
     const { handle, message, history = [], pullReceiptBlobId } = req.body || {};
     if (!handle || !message) return res.status(400).json({ error: 'handle and message are required' });
     if (nsFor(handle) === SELF_NS) return res.status(400).json({ error: 'that name belongs to the agent itself — pick another' });
+    const relayed = await maybeAgentPickReply(message);
+    if (relayed) return res.json(relayed);
     res.json(await chatTurn({ handle, message, history, pullReceiptBlobId }));
   } catch (e) {
     res.status(502).json({ error: String(e?.message || e) });
@@ -761,7 +804,7 @@ const LEADERBOARD_HIDE = new Set([SELF_NS, 'dewi-160209', 'arman-155757', 'casua
 // account, or a hidden one. Shared by the leaderboard and the cross-user spotlight so both agree
 // on who counts as a player.
 function isPlayerNs(ns) {
-  return !(ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || TEST_NS.test(ns) || LEADERBOARD_HIDE.has(ns));
+  return !(ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || isAgentNs(ns) || TEST_NS.test(ns) || LEADERBOARD_HIDE.has(ns));
 }
 function leaderboardRows() {
   const rows = [];
@@ -789,6 +832,19 @@ function leaderboardRows() {
 }
 app.get('/api/leaderboard', (_req, res) => res.json({ rows: leaderboardRows() }));
 app.post('/api/leaderboard', (_req, res) => res.json({ rows: leaderboardRows() }));
+
+// The Agent board inside the Record tab: four named models, win-rate only (no W-L), each judged
+// by the same settler and learning from its OWN Walrus-stored record. Kept off the human
+// leaderboard (isPlayerNs excludes agent:* namespaces).
+app.get('/api/agents', (_req, res) => res.json({ agents: agentBoard(log) }));
+app.post('/api/agents', (_req, res) => res.json({ agents: agentBoard(log) }));
+
+// One model's pick history (read-only) with blob ids — users can view but never write an agent ns.
+app.post('/api/agent-picks', (req, res) => {
+  const out = agentPicks(log, String((req.body || {}).slug || ''));
+  if (!out) return res.status(404).json({ error: 'unknown agent' });
+  res.json(out);
+});
 
 // Teams in matches that have NOT finished — used to narrow another user's "open calls"
 // to predictions about fixtures still to come.

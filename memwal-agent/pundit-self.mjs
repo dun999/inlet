@@ -47,7 +47,7 @@ const SELF_SYSTEM =
   'Plain text, first person, no markdown, no hedging into both outcomes.';
 
 // Make picks for today's not-yet-started fixtures that have none. Returns the texts written.
-export async function selfPredictDue({ memwal, log, appendLog }) {
+export async function selfPredictDue({ memwal, log, appendLog, enqueueWrite }) {
   const state = readState();
   const now = Date.now();
   const todayKey = new Date().toISOString().slice(0, 10);
@@ -97,12 +97,9 @@ export async function selfPredictDue({ memwal, log, appendLog }) {
     if (!text) continue;
     const at = new Date().toISOString();
     if (tierEnabled()) tierWrite(SELF_NS, text, { type: 'prediction', at }).catch(() => {});
-    try {
-      const r = await memwal.rememberAndWait(text, SELF_NS, { timeoutMs: 120_000 });
-      appendLog(SELF_NS, { text, blob_id: r?.blob_id || null, id: r?.id || null, at });
-    } catch {
-      appendLog(SELF_NS, { text, blob_id: null, id: null, at, pending: true });
-    }
+    // Durable write goes through the shared serialized queue (passed in), so the self-agent's
+    // pick can't contend with the model-agents' picks or live user saves on the one account.
+    enqueueWrite(SELF_NS, text, { at });
     state.predicted[m.id] = at;
     saveState(state);
     made.push({ match: `${m.home} vs ${m.away}`, text });

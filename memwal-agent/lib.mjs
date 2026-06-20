@@ -24,18 +24,30 @@ export function nsFor(handle) {
   );
 }
 
-// One OpenAI-compatible chat-completions call against a given provider.
-async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders }) {
+// One OpenAI-compatible chat-completions call against a given provider. `timeoutMs` aborts a
+// hung request (some swiftrouter models — opus, deepseek-r1 — are slow); 0/undefined = no limit.
+async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders, timeoutMs }) {
   const url = `${(base || '').replace(/\/$/, '')}/chat/completions`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${key}`,
-      ...(extraHeaders || {}),
-    },
-    body: JSON.stringify({ model, messages, max_tokens: maxTokens, stream: false }),
-  });
+  const ctrl = timeoutMs ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${key}`,
+        ...(extraHeaders || {}),
+      },
+      body: JSON.stringify({ model, messages, max_tokens: maxTokens, stream: false }),
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+  } catch (e) {
+    if (ctrl && ctrl.signal.aborted) throw new Error(`LLM timed out after ${timeoutMs}ms`);
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
   if (!res.ok) throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
   const msg = data?.choices?.[0]?.message || {};
@@ -50,12 +62,15 @@ async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders
 // primary call fails or returns nothing — so a flaky upstream model never takes the agent
 // down. The fallback provider is configured entirely via FALLBACK_LLM_* env vars; secrets
 // live only in the VPS .env, never in the repo.
-export async function llmChat(messages, { maxTokens = 1024, model } = {}) {
+// `noFallback` keeps the answer honest when the CALLER cares which specific model replied (the
+// named model-agents): a failed `claude-opus-4-6` must not be silently answered by deepseek.
+export async function llmChat(messages, { maxTokens = 1024, model, timeoutMs, noFallback = false } = {}) {
   const primaryBase = process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
   const primaryModel = model || process.env.LLM_MODEL || 'gpt-4o-mini';
   try {
-    return await llmCallOnce({ base: primaryBase, key: process.env.LLM_API_KEY, model: primaryModel, messages, maxTokens });
+    return await llmCallOnce({ base: primaryBase, key: process.env.LLM_API_KEY, model: primaryModel, messages, maxTokens, timeoutMs });
   } catch (primaryErr) {
+    if (noFallback) throw primaryErr;
     const fbBase = process.env.FALLBACK_LLM_BASE_URL;
     const fbKey = process.env.FALLBACK_LLM_API_KEY;
     const fbModel = process.env.FALLBACK_LLM_MODEL;
@@ -63,7 +78,7 @@ export async function llmChat(messages, { maxTokens = 1024, model } = {}) {
     console.error(`[llm] primary call failed (${primaryErr.message}); falling back to ${fbModel}`);
     try {
       return await llmCallOnce({
-        base: fbBase, key: fbKey, model: fbModel, messages, maxTokens,
+        base: fbBase, key: fbKey, model: fbModel, messages, maxTokens, timeoutMs,
         extraHeaders: { 'HTTP-Referer': 'https://inlet.firdanrifaldi.com', 'X-Title': 'Inlet' },
       });
     } catch (fallbackErr) {

@@ -21,7 +21,9 @@ export function createWriteQueue({ memwal, onLanded, timeoutMs = 120_000 } = {})
 
   function enqueue(ns, texts, meta = {}) {
     const jobId = crypto.randomUUID();
-    const items = texts.map((text) => ({ text, at: new Date().toISOString(), status: 'queued', blob_id: null, id: null, error: null }));
+    // Callers that mirror by timestamp (the chat path returns `stored_at` and the UI polls for
+    // an entry with that exact `at`) pass meta.at so the landed mirror entry matches.
+    const items = texts.map((text) => ({ text, at: meta.at || new Date().toISOString(), status: 'queued', blob_id: null, id: null, error: null }));
     jobs.set(jobId, { ns, items, created: Date.now() });
     for (const item of items) {
       depth += 1;
