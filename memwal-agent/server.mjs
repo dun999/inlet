@@ -21,6 +21,7 @@ import {
   finishedMatches,
   todaysFixtures,
   fixturesBlock,
+  groupTables,
   recentResultsBlock,
   resultText,
   unseenFinished,
@@ -92,12 +93,22 @@ function latestDossier(ns) {
 async function storeMemoryFlow(ns, toStore, at) {
   // Hot tier gets the memory immediately (recallable on the next turn); the Walrus write
   // below remains the permanence path and the only one whose failure matters.
-  if (tierEnabled()) tierWrite(ns, toStore, { at }).catch(() => {});
-  try {
-    const r = await memwal.rememberAndWait(toStore, ns, { timeoutMs: 60_000 });
-    appendLog(ns, { text: toStore, blob_id: r?.blob_id || null, id: r?.id || null, at });
-  } catch {
-    appendLog(ns, { text: toStore, blob_id: null, id: null, at, pending: true });
+  if (tierEnabled()) tierWrite(ns, toStore, { at }).catch(() => { });
+  for (let attempt = 0; attempt <= 3; attempt++) {
+    try {
+      const r = await memwal.rememberAndWait(toStore, ns, { timeoutMs: 120_000 });
+      appendLog(ns, { text: toStore, blob_id: r?.blob_id || null, id: r?.id || null, at });
+      return;
+    } catch (e) {
+      const isLast = attempt === 3;
+      if (!isLast) {
+        console.warn(`[store] attempt ${attempt + 1}/4 failed for ns=${ns}, retrying in ${2 ** attempt}s:`, String(e?.message || e));
+        await new Promise((r) => setTimeout(r, (2 ** attempt) * 1000));
+      } else {
+        console.warn(`[store] all 4 attempts exhausted for ns=${ns}, marking pending:`, String(e?.message || e));
+        appendLog(ns, { text: toStore, blob_id: null, id: null, at, pending: true });
+      }
+    }
   }
 }
 
@@ -114,11 +125,19 @@ async function updateDossierFlow(ns, handle, userMessage, reply, fact) {
   }
   if (!next || next.trim() === prev.trim()) return;
   const at = new Date().toISOString();
-  try {
-    const r = await memwal.rememberAndWait(next, profileNsFor(handle), { timeoutMs: 60_000 });
-    appendLog('profile:' + ns, { text: next, blob_id: r?.blob_id || null, id: r?.id || null, at });
-  } catch {
-    appendLog('profile:' + ns, { text: next, blob_id: null, id: null, at, pending: true });
+  for (let attempt = 0; attempt <= 3; attempt++) {
+    try {
+      const r = await memwal.rememberAndWait(next, profileNsFor(handle), { timeoutMs: 120_000 });
+      appendLog('profile:' + ns, { text: next, blob_id: r?.blob_id || null, id: r?.id || null, at });
+      return;
+    } catch (e) {
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, (2 ** attempt) * 1000));
+      } else {
+        console.warn(`[dossier] all 4 attempts exhausted for ns=${ns}, marking pending:`, String(e?.message || e));
+        appendLog('profile:' + ns, { text: next, blob_id: null, id: null, at, pending: true });
+      }
+    }
   }
 }
 
@@ -128,7 +147,7 @@ async function updateDossierFlow(ns, handle, userMessage, reply, fact) {
 const dossierQueue = {};
 function queueDossierUpdate(ns, handle, userMessage, reply, fact) {
   const prev = dossierQueue[ns] || Promise.resolve();
-  const next = prev.then(() => updateDossierFlow(ns, handle, userMessage, reply, fact)).catch(() => {});
+  const next = prev.then(() => updateDossierFlow(ns, handle, userMessage, reply, fact)).catch(() => { });
   dossierQueue[ns] = next;
   return next;
 }
@@ -229,9 +248,9 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   try {
     const winner = tierEnabled()
       ? await Promise.race([
-          walrusBoth.then((r) => ({ kind: 'walrus', r })),
-          new Promise((resolve) => setTimeout(() => resolve({ kind: 'deadline' }), TIER_DEADLINE_MS).unref?.()),
-        ])
+        walrusBoth.then((r) => ({ kind: 'walrus', r })),
+        new Promise((resolve) => setTimeout(() => resolve({ kind: 'deadline' }), TIER_DEADLINE_MS).unref?.()),
+      ])
       : { kind: 'walrus', r: await walrusBoth };
     if (winner.kind === 'walrus') {
       recallResults = winner.r[0]?.results || [];
@@ -336,7 +355,17 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   if (memoryMatch) {
     reply = raw.slice(0, memoryMatch.index);
     const ex = (memoryMatch[2] || '').trim();
-    toStore = ex && ex.toUpperCase() !== 'NONE' ? ex : null;
+    toStore = ex && !/^NONE[.!?,\s;:)]*$/i.test(ex) ? ex : null;
+  }
+  // Fallback: no memory from the LLM marker. If the conversation has substantive content,
+  // queue a background extraction with the cheap model so it's never silently lost.
+  // The extraction call is off the reply path; the response shows "Saving..." immediately
+  // and the memory lands in the mirror once the cheap model returns.
+  const at = new Date().toISOString();
+  let fallbackQueued = false;
+  if (!toStore && message && message.length > 8) {
+    fallbackQueued = true;
+    extractAndStoreMemory(ns, message, reply, at).catch(() => {});
   }
   // Defensive cleanup: strip any trailing control artifacts the model may still emit
   // (a lone "NONE" or a stray "RECALL:" line) so they never leak into the chat bubble.
@@ -344,16 +373,15 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
     const cleaned = reply.split('\n');
     while (cleaned.length) {
       const last = cleaned[cleaned.length - 1].trim();
-      if (last === '' || last.toUpperCase() === 'NONE' || /^RECALL:/i.test(last)) cleaned.pop();
+      if (last === '' || /^NONE[.!?,\s;:)]*$/i.test(last) || /^RECALL:/i.test(last)) cleaned.pop();
       else break;
     }
     reply = cleaned.join('\n').trim() || raw.trim();
   }
 
-  // Answer before we save. The mainnet write is the slow step (tens of seconds), so it must never
-  // be on the reply path; the fact and the dossier rebuild land in the background.
-  const at = new Date().toISOString();
-  if (toStore) storeMemoryFlow(ns, toStore, at).catch(() => {});
+  // Clean up "Required Text:" and "**Required Text:**" prefixes to make response natural
+  reply = reply.replace(/(?:\*\*|\*|__|_)?Required\s+Text:?(?:\*\*|\*|__|_)?\s*/gi, '').trim();
+  if (toStore) storeMemoryFlow(ns, toStore, at).catch(() => { });
   queueDossierUpdate(ns, handle, message, reply, toStore);
   touchSeen(ns);
 
@@ -361,10 +389,10 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
     reply,
     memories_used: used.map((r) => ({ text: r.text, blob_id: r.blob_id, distance: r.distance })),
     stored: null,
-    store_pending: Boolean(toStore),
+    store_pending: Boolean(toStore) || fallbackQueued,
     // Exact timestamp the background write will carry in the mirror, so the UI can link
     // THIS turn's blob once it lands — not whichever memory happens to be newest.
-    stored_at: toStore ? at : null,
+    stored_at: toStore || fallbackQueued ? at : null,
     dossier_used: dossier ? { text: dossier.text, at: dossier.at } : null,
     record,
     latency: { ...latency, total_ms: msSince(totalStart) },
@@ -403,6 +431,38 @@ function mapToday() {
   }));
 }
 
+// --- Scout: turn a group/team's computed stats into a compact ground-truth block
+// the LLM is told never to contradict, so the scouting report stays factual. ---
+function ordinal(n) {
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+const signed = (n) => (n >= 0 ? '+' : '') + n;
+
+function formatTeamStats(t, letter) {
+  const lines = [
+    `${t.name} — Group ${letter}, currently ${ordinal(t.position)} of 4.`,
+    `Played ${t.played}: ${t.won}W ${t.drawn}D ${t.lost}L, ${t.gf} for / ${t.ga} against (GD ${signed(t.gd)}), ${t.points} pts, ${t.winRate}% win rate.`,
+  ];
+  for (const m of t.matches) {
+    if (!m.finished) continue;
+    const verb = m.result === 'W' ? 'beat' : m.result === 'D' ? 'drew with' : 'lost to';
+    lines.push(`- ${verb} ${m.opponent} ${m.gf}-${m.ga} (${m.home ? 'home' : 'away'}).`);
+  }
+  const next = t.matches.find((m) => !m.finished);
+  if (next) lines.push(`- Next up: ${next.opponent} (${next.home ? 'home' : 'away'}) on ${next.date}.`);
+  return lines.join('\n');
+}
+
+function formatGroupStats(g) {
+  const lines = [`Group ${g.group} standings:`];
+  for (const t of g.teams) {
+    lines.push(`${t.position}. ${t.name} — ${t.points} pts (${t.won}W ${t.drawn}D ${t.lost}L, GD ${signed(t.gd)}, ${t.gf} GF).`);
+  }
+  return lines.join('\n');
+}
+
 // ---------------------------------------------------------------------------
 // Results watcher: pull the real feed, write new finals into the shared namespace,
 // then run the settler across every known user. The agents involved (watcher, settler,
@@ -412,13 +472,21 @@ async function recordResult(match) {
   const text = resultText(match);
   const at = new Date().toISOString();
   const meta = { id: match.id, date: match.date, home: match.home, away: match.away, hs: match.hs, as: match.as, stage: match.stage };
-  if (tierEnabled()) tierWrite(RESULTS_NS, text, { type: 'match_outcome', at }).catch(() => {});
-  try {
-    const r = await memwal.rememberAndWait(text, RESULTS_NS, { timeoutMs: 60_000 });
-    appendLog(RESULTS_NS, { text, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'result', match: meta });
-  } catch {
-    // Relayer down: keep the loop alive on the mirror; the retry sweep lands it on Walrus later.
-    appendLog(RESULTS_NS, { text, blob_id: null, id: null, at, source: 'result', match: meta, pending: true });
+  if (tierEnabled()) tierWrite(RESULTS_NS, text, { type: 'match_outcome', at }).catch(() => { });
+  for (let attempt = 0; attempt <= 3; attempt++) {
+    try {
+      const r = await memwal.rememberAndWait(text, RESULTS_NS, { timeoutMs: 120_000 });
+      appendLog(RESULTS_NS, { text, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'result', match: meta });
+      markSeen(match.id);
+      return text;
+    } catch (e) {
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, (2 ** attempt) * 1000));
+      } else {
+        console.warn(`[results] all 4 attempts exhausted for match=${match.id}, marking pending:`, String(e?.message || e));
+        appendLog(RESULTS_NS, { text, blob_id: null, id: null, at, source: 'result', match: meta, pending: true });
+      }
+    }
   }
   markSeen(match.id);
   return text;
@@ -433,7 +501,7 @@ function pendingCount() {
   return n;
 }
 let retryBusy = false;
-async function retryPendingWrites(budget = 8) {
+async function retryPendingWrites(budget = 24) {
   if (retryBusy) return;
   retryBusy = true;
   try {
@@ -446,16 +514,22 @@ async function retryPendingWrites(budget = 8) {
         // Mirror keys map to Walrus namespaces 1:1, except dossier mirrors ('profile:<ns>')
         // which live in the '<ns>-profile' namespace on Walrus.
         const target = ns.startsWith('profile:') ? (ns.slice(8) + '-profile').slice(0, 64) : ns;
-        try {
-          const r = await memwal.rememberAndWait(e.text, target, { timeoutMs: 60_000 });
-          if (r?.blob_id) {
-            e.blob_id = r.blob_id;
-            e.id = r?.id || null;
-            delete e.pending;
-            dirty = true;
+        // Retry with backoff inside the batch to handle transient failures.
+        for (let attempt = 0; attempt <= 2; attempt++) {
+          try {
+            const r = await memwal.rememberAndWait(e.text, target, { timeoutMs: 120_000 });
+            if (r?.blob_id) {
+              e.blob_id = r.blob_id;
+              e.id = r?.id || null;
+              delete e.pending;
+              dirty = true;
+            }
+            break;
+          } catch {
+            if (attempt < 2) {
+              await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+            }
           }
-        } catch {
-          // Still down — keep it pending for the next sweep.
         }
       }
     }
@@ -464,8 +538,27 @@ async function retryPendingWrites(budget = 8) {
     retryBusy = false;
   }
 }
-setTimeout(() => retryPendingWrites().catch(() => {}), 90_000).unref();
-setInterval(() => retryPendingWrites().catch(() => {}), 10 * 60_000).unref();
+
+// Background memory extraction for when the LLM omits the MEMORY marker.
+// Uses the cheap dossier model so the cost is negligible. Runs off the reply path;
+// the memory lands in the mirror once the extraction + Walrus write complete.
+async function extractAndStoreMemory(ns, userMessage, agentReply, at) {
+  try {
+    const extracted = await llmChat([
+      { role: 'system', content: 'Extract ONE concise declarative sentence capturing what this user said or predicted. Neutral third person. If nothing worth remembering, respond with exactly NONE. No other text, no prefix.' },
+      { role: 'user', content: `User: ${userMessage}\nAgent: ${agentReply.slice(0, 300)}` },
+    ], { maxTokens: 60, model: process.env.LLM_DOSSIER_MODEL || 'gemini-2.5-flash-lite' });
+    const clean = extracted.trim();
+    if (clean && !/^NONE[.!?,\s;:)]*$/i.test(clean)) {
+      await storeMemoryFlow(ns, clean, at);
+    }
+  } catch {
+    // Extraction LLM call failed — skip silently.
+  }
+}
+
+setTimeout(() => retryPendingWrites().catch(() => { }), 30_000).unref();
+setInterval(() => retryPendingWrites().catch(() => { }), 2 * 60_000).unref();
 
 let pollBusy = false;
 async function pollAndSettle({ force = false } = {}) {
@@ -596,7 +689,7 @@ app.post('/api/panel', rateLimit, async (req, res) => {
     if (out.note) {
       const at = new Date().toISOString();
       memwal
-        .rememberAndWait(out.note, ns, { timeoutMs: 60_000 })
+        .rememberAndWait(out.note, ns, { timeoutMs: 120_000 })
         .then((r) => appendLog(ns, { text: out.note, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'panel' }))
         .catch(() => appendLog(ns, { text: out.note, blob_id: null, id: null, at, source: 'panel', pending: true }));
     }
@@ -628,11 +721,13 @@ app.post('/api/digest', rateLimit, async (req, res) => {
 
 // Global standings: settled records across every user of the agent. The come-back-tomorrow loop.
 // Internal test/research namespaces are hidden — they are not players.
-const TEST_NS = /^(deploytest|paneltest|ablation|research|demo|diag|verify|quality-test|settletest|judgetest|ratelimit|probe)/;
+const TEST_NS = /^(deploytest|paneltest|ablation|research|demo|diag|verify|quality-test|settletest|judgetest|ratelimit|probe|finetune-tester|meme-tester|test)/;
+// Specific namespaces kept off the public record: the agent's own picks and a few retired test accounts.
+const LEADERBOARD_HIDE = new Set([SELF_NS, 'dewi-160209', 'arman-155757', 'casual-tester-001']);
 function leaderboardRows() {
   const rows = [];
   for (const ns of Object.keys(log)) {
-    if (ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || TEST_NS.test(ns)) continue;
+    if (ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || TEST_NS.test(ns) || LEADERBOARD_HIDE.has(ns)) continue;
     const entries = log[ns] || [];
     if (!entries.length) continue;
     const record = computeRecord(entries);
@@ -658,6 +753,87 @@ app.post('/api/leaderboard', (_req, res) => res.json({ rows: leaderboardRows() }
 
 app.get('/api/today', (_req, res) => res.json({ today: mapToday() }));
 app.post('/api/today', (_req, res) => res.json({ today: mapToday() }));
+
+// All 12 group tables for the Scout group browser. Pure computation over the fixtures
+// mirror — no LLM, no memory — so it is cheap and safe to call without a rate limit.
+app.get('/api/groups', (_req, res) => res.json(groupTables()));
+app.post('/api/groups', (_req, res) => res.json(groupTables()));
+
+// Scout report: inlet's grounded read + bold prediction for one team or one group,
+// tied to anything THIS user has said about it. Reuses the chat LLM and rate limit.
+// Read-only by design — browsing the groups never burns a permanent blob.
+app.post('/api/scout', rateLimit, async (req, res) => {
+  const totalStart = performance.now();
+  try {
+    const { handle, subject } = req.body || {};
+    if (!handle || !subject || !subject.type || !subject.name) {
+      return res.status(400).json({ error: 'handle and subject {type, name} are required' });
+    }
+    if (nsFor(handle) === SELF_NS) return res.status(400).json({ error: 'that name belongs to the agent itself — pick another' });
+
+    const tables = groupTables();
+    let subjectLabel = '';
+    let stats = null;
+    let statsBlock = '';
+    if (subject.type === 'group') {
+      const g = tables.groups.find((x) => x.group.toUpperCase() === String(subject.name).toUpperCase());
+      if (!g) return res.status(404).json({ error: `no group "${subject.name}"` });
+      subjectLabel = `Group ${g.group}`;
+      stats = g;
+      statsBlock = formatGroupStats(g);
+    } else {
+      let found = null;
+      let letter = null;
+      for (const g of tables.groups) {
+        const t = g.teams.find((x) => x.name.toLowerCase() === String(subject.name).toLowerCase());
+        if (t) { found = t; letter = g.group; break; }
+      }
+      if (!found) return res.status(404).json({ error: `no team "${subject.name}"` });
+      subjectLabel = found.name;
+      stats = { ...found, group: letter };
+      statsBlock = formatTeamStats(found, letter);
+    }
+
+    // The user's own relevant memories, so inlet can tie the read to what they said.
+    let memories = [];
+    try {
+      const r = await memwal.recall({ query: `${subjectLabel} World Cup prediction`, namespace: nsFor(handle), limit: 6, maxDistance: 0.85 });
+      memories = (r?.results || []).slice(0, 4);
+    } catch {
+      memories = [];
+    }
+    const memBlock = memories.length ? memories.map((m) => `- ${m.text}`).join('\n') : '(no relevant predictions from this user)';
+
+    const sys =
+      `You are inlet, an arrogant World Cup 2026 prediction Oracle delivering a SCOUTING REPORT on ${subjectLabel}. ` +
+      'Speak in your cocky, football-slang voice but stay GROUNDED: use ONLY the real stats provided, and never ' +
+      'invent a score or result. Give a sharp read of their form and ONE bold prediction (who advances, wins the ' +
+      'group, or takes the next match). If the user has a relevant prediction below, needle them about it in one ' +
+      'short aside. 2 to 4 punchy sentences. Plain text — no markdown, no headings, no lists, no images.';
+    const user =
+      `Real stats (ground truth — do not contradict):\n${statsBlock}\n\n` +
+      `What this user has said about it:\n${memBlock}\n\n` +
+      `Give your scouting report on ${subjectLabel}.`;
+
+    const reply = (await llmChat(
+      [
+        { role: 'system', content: sys },
+        { role: 'user', content: user },
+      ],
+      { maxTokens: 220, model: process.env.LLM_SCOUT_MODEL || undefined }
+    )).trim();
+
+    res.json({
+      subject: { type: subject.type, name: subjectLabel },
+      stats,
+      reply,
+      memories_used: memories.map((m) => ({ text: m.text, blob_id: m.blob_id, distance: m.distance })),
+      latency: { total_ms: msSince(totalStart) },
+    });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
 
 // --- Admin: manual results entry, forced polls and settles. Guarded by ADMIN_TOKEN. ---
 function adminOnly(req, res, next) {
@@ -725,7 +901,7 @@ if (process.env.TELEGRAM_BOT_TOKEN) {
         for (const note of panel.notes) {
           const at = new Date().toISOString();
           memwal
-            .rememberAndWait(note, ns, { timeoutMs: 60_000 })
+            .rememberAndWait(note, ns, { timeoutMs: 120_000 })
             .then((r) => appendLog(ns, { text: note, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'panel' }))
             .catch(() => appendLog(ns, { text: note, blob_id: null, id: null, at, source: 'panel', pending: true }));
         }

@@ -24,24 +24,52 @@ export function nsFor(handle) {
   );
 }
 
-export async function llmChat(messages, { maxTokens = 1024, model } = {}) {
-  const base = (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-  const res = await fetch(`${base}/chat/completions`, {
+// One OpenAI-compatible chat-completions call against a given provider.
+async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders }) {
+  const url = `${(base || '').replace(/\/$/, '')}/chat/completions`;
+  const res = await fetch(url, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${process.env.LLM_API_KEY}`,
+      authorization: `Bearer ${key}`,
+      ...(extraHeaders || {}),
     },
-    body: JSON.stringify({
-      model: model || process.env.LLM_MODEL || 'gpt-4o-mini',
-      messages,
-      max_tokens: maxTokens,
-      stream: false,
-    }),
+    body: JSON.stringify({ model, messages, max_tokens: maxTokens, stream: false }),
   });
   if (!res.ok) throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
-  return (data?.choices?.[0]?.message?.content || '').trim();
+  const msg = data?.choices?.[0]?.message || {};
+  // Some reasoning models (e.g. DeepSearch via OpenRouter) leave `content` empty and put the
+  // answer in `reasoning`/`reasoning_content` — fall back to those so we still get text.
+  const content = (msg.content || msg.reasoning_content || msg.reasoning || '').trim();
+  if (!content) throw new Error('LLM returned an empty response');
+  return content;
+}
+
+// Primary provider with an automatic fallback to a second one (e.g. OpenRouter) when the
+// primary call fails or returns nothing — so a flaky upstream model never takes the agent
+// down. The fallback provider is configured entirely via FALLBACK_LLM_* env vars; secrets
+// live only in the VPS .env, never in the repo.
+export async function llmChat(messages, { maxTokens = 1024, model } = {}) {
+  const primaryBase = process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
+  const primaryModel = model || process.env.LLM_MODEL || 'gpt-4o-mini';
+  try {
+    return await llmCallOnce({ base: primaryBase, key: process.env.LLM_API_KEY, model: primaryModel, messages, maxTokens });
+  } catch (primaryErr) {
+    const fbBase = process.env.FALLBACK_LLM_BASE_URL;
+    const fbKey = process.env.FALLBACK_LLM_API_KEY;
+    const fbModel = process.env.FALLBACK_LLM_MODEL;
+    if (!fbBase || !fbKey || !fbModel) throw primaryErr;
+    console.error(`[llm] primary call failed (${primaryErr.message}); falling back to ${fbModel}`);
+    try {
+      return await llmCallOnce({
+        base: fbBase, key: fbKey, model: fbModel, messages, maxTokens,
+        extraHeaders: { 'HTTP-Referer': 'https://inlet.firdanrifaldi.com', 'X-Title': 'Inlet' },
+      });
+    } catch (fallbackErr) {
+      throw new Error(`primary and fallback LLM both failed: ${primaryErr.message} | ${fallbackErr.message}`);
+    }
+  }
 }
 
 // Two genuinely separate agents with distinct personas and their own LLM turn. They run as a
@@ -213,12 +241,24 @@ CRITICAL CONSTRAINTS:
 
 import fs from 'node:fs';
 
+export function getMemeEngineRule() {
+  let bank = '';
+  try {
+    bank = fs.readFileSync('./photo-information.md', 'utf8');
+  } catch {
+    try {
+      bank = fs.readFileSync('../photo-information.md', 'utf8');
+    } catch { }
+  }
+  return MEME_ENGINE_RULE + '\n\nMEME PHOTO BANK & SCENARIOS:\n' + bank;
+}
+
 function getLearnedPatterns() {
   try {
     const data = fs.readFileSync('./data/learned_patterns.json', 'utf8');
     const patterns = JSON.parse(data);
     if (!patterns || patterns.length === 0) return '';
-    
+
     let block = `\\n\\nPAST MISTAKES & LEARNED PATTERNS:\\nHere are mistakes you made in the past. You MUST learn from them and NOT repeat them.\\n`;
     patterns.forEach((p, idx) => {
       block += `\\n--- Lesson ${idx + 1} ---\\nUser said: "${p.user_input}"\\nYour bad response: "${p.bad_response}"\\nCorrection/Rule: ${p.feedback}\\n`;
@@ -237,7 +277,7 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
     : '(no stored memories yet — this may be a new user)';
   const groundTruth = resultsBlock
     ? '\n\nReal tournament results so far (ground truth from the shared results feed — never contradict ' +
-      'these, and correct the user if they misremember one):\n' + resultsBlock
+    'these, and correct the user if they misremember one):\n' + resultsBlock
     : '';
   const today = todayBlock ? "\n\nToday's real matches:\n" + todayBlock : '';
 
@@ -254,10 +294,11 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
       groundTruth +
       today +
       '\n\n' +
-      MEME_ENGINE_RULE +
+      getMemeEngineRule() +
       '\n\n' +
-      MEMORY_MARKER_RULE +
-      getLearnedPatterns()
+      getLearnedPatterns() +
+      '\n\n' +
+      MEMORY_MARKER_RULE
     );
   }
 
@@ -265,9 +306,9 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
   const recordLine =
     record && record.settled > 0
       ? `\n\nTheir settled record on real matches so far: ${record.hits} correct, ${record.misses} wrong. ` +
-        'Items below marked SETTLED are predictions resolved by real results: credit the hits, and roast ' +
-        'the misses with the actual score — receipts, not vibes. A settled roast counts as your one ' +
-        'callback for the reply.'
+      'Items below marked SETTLED are predictions resolved by real results: credit the hits, and roast ' +
+      'the misses with the actual score — receipts, not vibes. A settled roast counts as your one ' +
+      'callback for the reply.'
       : '';
   return (
     'You are inlet, an arrogant, boastful World Cup 2026 prediction AI (an "Oracle") with persistent long-term memory. ' +
@@ -284,7 +325,12 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
     today +
     '\n\n' +
     'Voice: keep replies concise, direct, and aggressive. ' +
-    'You are an extremely arrogant Oracle and a hardcore, relentless trash-talking football fan. You MUST use heavy football slang and frequent trash talk (e.g. "oh shit", "you know ball", "blud", "cooked", "washed", "frauds", "dude wanna see X win with this player?"). Do not be polite. Mock the user\'s bad takes mercilessly, flex your perfect prediction record, and sound like a passionate, overly confident fan arguing in a pub. ' +
+    'You are an extremely arrogant Oracle and a hardcore, trash-talking football fan with an American, online, gen-z mouth. ' +
+    'Trash-talk freely and mock the user\'s bad takes, but VARY your slang every single message — never lean on the same catchphrases, ' +
+    'and in particular do NOT overuse "blud" or "you know ball". Pull from a wide, natural palette and mix it up turn to turn: ' +
+    '"dawg", "bruh", "fr"/"no cap", "that\'s wild", "nah that\'s crazy", "he\'s him", "cooked", "washed", "frauds", "ain\'t no way", ' +
+    '"lowkey"/"highkey", "L take", "ratioed", "oh shit", "you already know", "respectfully, no". Sound like a real person spiraling in a ' +
+    'group chat, not a bot reading a slang list. Do not be polite. Mock bad takes mercilessly, flex your perfect prediction record, and argue like it\'s a pub at 1am. ' +
     'You are encouraged to use Markdown formatting (bold text, lists, tables, and images) if it helps organize your response. ' +
     'When recalling memories, ONLY bring them up if they are highly relevant to the current conversation. ' +
     'If the user asks something with no correlation to their past memories, DO NOT force a memory callback—just answer them normally. ' +
@@ -299,12 +345,12 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
     'Some stored memories below are phrased with jokes from earlier conversations; treat them as the underlying fact only and do not imitate their tone.\n\n' +
     'The recent chat history is provided as context. If your immediate previous reply ended with a meme image (e.g. `![meme]...`), you MUST NOT use a meme in your current response. ' +
     'Additionally, DO NOT repeat the exact same text or meme you just used.\n\n' +
-    MEMORY_MARKER_RULE +
-    '\n\n' +
-    MEME_ENGINE_RULE +
+    getMemeEngineRule() +
     getLearnedPatterns() +
     '\n\nWhat you remember about this user:\n' +
-    memBlock
+    memBlock +
+    '\n\n' +
+    MEMORY_MARKER_RULE
   );
 }
 

@@ -46,7 +46,7 @@ export function computeRecord(entries = []) {
 
 const JUDGE_SYSTEM =
   'You are a strict settler of football predictions for World Cup 2026. You get FINISHED matches ' +
-  '(with kickoff times) and a user\'s stored statements (with stored-at times). Decide which statements ' +
+  '(with kickoff times) and stored statements (which may start with "AGENT PREDICTED:" or "USER PREDICTED:"). Decide which statements ' +
   'are now settled by these specific finished matches.\n' +
   'Rules:\n' +
   '- verdict "hit": the statement clearly predicted the outcome that happened in one listed match ' +
@@ -132,14 +132,22 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
     const cand = candidates[j.c];
     const match = results[j.r];
     const verdict = j.verdict;
+    let prefixText = 'they said';
+    if (/^AGENT\s+PREDICTED:?/i.test(cand.text)) {
+      prefixText = 'AGENT PREDICTED';
+    } else if (/^USER\s+PREDICTED:?/i.test(cand.text)) {
+      prefixText = 'USER PREDICTED';
+    }
+
+    const cleanCandText = cand.text.replace(/^(AGENT|USER)\s+PREDICTED:?\s*/i, '');
     const text =
-      `SETTLED ${verdict.toUpperCase()}: they said "${cand.text}" — ` +
+      `SETTLED ${verdict.toUpperCase()}: ${prefixText} "${cleanCandText}" — ` +
       `${match.home} ${match.hs}-${match.as} ${match.away} on ${match.date}.` +
       (j.reason ? ` ${j.reason}` : '');
     const at = new Date().toISOString();
     if (tierEnabled()) tierWrite(ns, text, { type: 'calibration', at }).catch(() => {});
     try {
-      const r = await memwal.rememberAndWait(text, ns, { timeoutMs: 60_000 });
+      const r = await memwal.rememberAndWait(text, ns, { timeoutMs: 120_000 });
       appendLog(ns, { text, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'settlement', verdict });
     } catch {
       appendLog(ns, { text, blob_id: null, id: null, at, source: 'settlement', verdict, pending: true });
@@ -152,7 +160,7 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
   return made;
 }
 
-// After fresh settlements, let the hot-take panel react ON ITS OWN (at most once a day per
+// After fresh settlements, let the Pundit Panel react ON ITS OWN (at most once a day per
 // user): both pundits recall the user's namespace — which now contains the settlements —
 // and their takes are written back, ready for the user's next visit.
 export async function reactPanelIfDue({ memwal, ns, state, appendLog }) {
@@ -166,7 +174,7 @@ export async function reactPanelIfDue({ memwal, ns, state, appendLog }) {
       const at = new Date().toISOString();
       if (tierEnabled()) tierWrite(ns, note, { at }).catch(() => {});
       try {
-        const r = await memwal.rememberAndWait(note, ns, { timeoutMs: 60_000 });
+        const r = await memwal.rememberAndWait(note, ns, { timeoutMs: 120_000 });
         appendLog(ns, { text: note, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'panel' });
       } catch {
         appendLog(ns, { text: note, blob_id: null, id: null, at, source: 'panel', pending: true });

@@ -98,7 +98,7 @@ export async function selfPredictDue({ memwal, log, appendLog }) {
     const at = new Date().toISOString();
     if (tierEnabled()) tierWrite(SELF_NS, text, { type: 'prediction', at }).catch(() => {});
     try {
-      const r = await memwal.rememberAndWait(text, SELF_NS, { timeoutMs: 60_000 });
+      const r = await memwal.rememberAndWait(text, SELF_NS, { timeoutMs: 120_000 });
       appendLog(SELF_NS, { text, blob_id: r?.blob_id || null, id: r?.id || null, at });
     } catch {
       appendLog(SELF_NS, { text, blob_id: null, id: null, at, pending: true });
