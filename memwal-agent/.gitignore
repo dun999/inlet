@@ -1,0 +1,66 @@
+# --- Secrets: never commit real env files (only .env.example is tracked) ---
+.env
+.env.*
+!.env.example
+
+# --- Runtime state (regenerated on the server; not source) ---
+# Ignore everything under data/ EXCEPT the learning-loop seed, which is intentionally tracked.
+/data/*
+!/data/learned_patterns.json
+*.log
+/vps-memlog.json
+
+# --- Local ops / deploy / debug helpers ---
+# These run from a workstation against the live VPS and may embed host/credentials.
+# They are intentionally kept local and out of git. Anchored to this directory so
+# nothing under research/ or web/ is affected.
+/push-*.mjs
+/pull-*.mjs
+/deploy*.mjs
+/deploy*.sh
+/remote-*.mjs
+/restart.mjs
+/restart.sh
+/run-certbot.mjs
+/start-systemd.mjs
+/read-nginx.mjs
+/nginx.conf
+/env-set.sh
+/preclean.sh
+/clean-old-research.sh
+/fix-*.mjs
+/fix-*.sh
+/find-*.mjs
+/inject.mjs
+/seed-*.sh
+
+# --- Ad-hoc benchmarks, model probes, and scratch tests (not the product) ---
+/check-*.sh
+/check-*.mjs
+/check_*.mjs
+/test-*.mjs
+!/test-settle-fix.mjs
+/test-*.sh
+/test-data/
+/*-bench.sh
+/*-bench.mjs
+/model-bench.sh
+/panel-*.sh
+/live-test*.sh
+/final-verify.sh
+/list-models*.sh
+/fetch-models*.mjs
+/scrape-models.mjs
+/remote-list-models.mjs
+/generate-dataset.mjs
+/benchmark*.mjs
+/benchmark*.json
+/train-all.mjs
+/upload-finetune.mjs
+/memwal-finetune.jsonl
+/models.json
+/tryinlet.html
+/video-material.md
+
+# --- Throwaway probes created during a session (e.g. _test-*.mjs) ---
+/_*.mjs
