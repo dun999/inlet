@@ -91,6 +91,21 @@ No component calls another directly. The watcher, settler, panel, self pundit an
 agent meet only in Walrus Memory: one writes, another recalls. Killing the process and
 restarting it loses nothing.
 
+## Verify it on-chain
+
+All memory lives under one mainnet MemWalAccount, signed by one delegate key. Both are public —
+anyone can confirm a stored memory really exists on Walrus without trusting this server.
+
+| What | Value | Inspect |
+| ---- | ----- | ------- |
+| MemWalAccount object | `0x057359bbb9bc3b6eed2b1c04d51bcbee421b9c802e90543b0ca65844c006d7cb` | [Suiscan](https://suiscan.xyz/mainnet/object/0x057359bbb9bc3b6eed2b1c04d51bcbee421b9c802e90543b0ca65844c006d7cb) |
+| Delegate public key (Sui address) | `0x9ba805f777859038a0253118710d928a46e5d8ae3e954eb27d3c9b11845a4004` | [Suiscan](https://suiscan.xyz/mainnet/account/0x9ba805f777859038a0253118710d928a46e5d8ae3e954eb27d3c9b11845a4004) |
+| Delegate public key (Ed25519, base64) | `uWr12tg9Js7Qu6XHLAel0FITv8nmavKQajCH4dE+Eho=` | — |
+
+The delegate is authorized by the account to read and write its memories; the matching private
+key (`MEMWAL_PRIVATE_KEY`) is a runtime secret and is never committed. Each memory returned by the
+API carries a `blob_id` you can open on [Walruscan](https://walruscan.com) to see the permanent blob.
+
 ## Memory layout
 
 One mainnet MemWalAccount, many namespaces:
@@ -129,6 +144,8 @@ that failed during a relayer outage until it lands.
 - `POST /api/profile` `{ handle }` current and first dossier versions
 - `POST /api/panel` `{ handle, agent }` one pundit take, written back to memory
 - `POST /api/digest` `{ handle }` what happened since the user's last visit
+- `GET  /api/agents` win-rate board for the four named model-agents (no W/L)
+- `POST /api/agent-picks` `{ slug }` one model's pick history with blob ids (read-only)
 - `GET  /api/leaderboard`, `GET /api/today`
 - `POST /api/admin/*` manual result entry and forced polls, guarded by `ADMIN_TOKEN`
 

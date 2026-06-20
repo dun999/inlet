@@ -100,8 +100,24 @@ async function ownContext({ memwal, log, ns, m }) {
   ].join('\n\n');
 }
 
+// One in-flight pick per (model, match). The scheduled poll (agentPredictDue) and an on-demand
+// chat relay (agentPickForNext) can ask the same model for the same match at the same time; node
+// is single-threaded but the ~90s llmChat await opens a window where both pass the "already
+// predicted?" check and both write. Coalescing on this key guarantees exactly one LLM call and one
+// durable pick per match — the on-demand caller just awaits the poll's in-flight result.
+const inflight = new Map();
+
 // Ask one model for its pick on a match and durably record it. Returns the stored text, or null.
-async function makePick({ memwal, log, appendLog, enqueueWrite, am, m, state }) {
+function makePick(args) {
+  const key = `${args.am.slug}:${args.m.id}`;
+  const existing = inflight.get(key);
+  if (existing) return existing;
+  const p = makePickInner(args).finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+async function makePickInner({ memwal, log, appendLog, enqueueWrite, am, m, state }) {
   const ns = agentNsFor(am.slug);
   const user = await ownContext({ memwal, log, ns, m });
   let pick;

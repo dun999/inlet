@@ -114,15 +114,18 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
   if (!candidates.length || !results.length) return [];
 
   const judged = await judgeSettlements({ candidates, results: results.slice(0, 25) });
-  // A user restates the same bet across turns and each restatement is its own memory,
-  // but a position is user x match and settles ONCE: mark every matched statement
-  // settled, then write one verdict per match, taken from the oldest statement (the
-  // original bet defines the position).
+  // One position = one predictor x one match, and it settles ONCE. A user may restate or
+  // CHANGE their call across turns (each statement is its own permanent memory), but only a
+  // single verdict per match is written — taken from the LATEST pick stored before kickoff.
+  // So "France beats Argentina... actually, Argentina" is one entry judged on Argentina, never
+  // two rows with an unmatched W/L. The older statement is still marked settled (below) so it
+  // can never spawn its own verdict. Only same-match picks collapse here: France-vs-Argentina
+  // and France-vs-Senegal are different matches (different result index j.r) and stay separate.
   const byMatch = new Map();
   for (const j of judged) {
     (state.settled[ns] ||= []).push(hashOf(candidates[j.c].text));
     const prev = byMatch.get(j.r);
-    if (!prev || String(candidates[j.c].at || '9999') <= String(candidates[prev.c].at || '9999')) {
+    if (!prev || String(candidates[j.c].at || '') >= String(candidates[prev.c].at || '')) {
       byMatch.set(j.r, j);
     }
   }
