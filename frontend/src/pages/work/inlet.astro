@@ -1,0 +1,285 @@
+---
+import Base from '../../layouts/Base.astro';
+---
+
+<Base title="Inlet" description="Inlet, a World Cup 2026 prediction agent with persistent memory on Walrus.">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600&display=swap" />
+
+  <a href="/work" class="back-link">← Work</a>
+
+  <div class="inlet-logo">
+    <img class="inlet-logo__img" src="/inlet.png" alt="Inlet" width="352" height="190" />
+  </div>
+
+  <div class="work-detail">
+    <div class="work-detail__meta inlet-meta">
+      <span>Walrus Memory</span>
+      <span>Sui Mainnet</span>
+      <span>AI Agent</span>
+      <span>June 2026</span>
+      <a href="https://suiscan.xyz/mainnet/object/0x057359bbb9bc3b6eed2b1c04d51bcbee421b9c802e90543b0ca65844c006d7cb" target="_blank" rel="noopener">MemWalAccount</a>
+      <a href="https://inlet.firdanrifaldi.com" target="_blank" rel="noopener">Try Inlet ↗</a>
+      <button type="button" class="whatsnew-btn" id="whatsnew-open">What's new</button>
+    </div>
+  </div>
+
+  <dialog id="whatsnew" class="whatsnew">
+    <div class="whatsnew__head">
+      <span class="whatsnew__title">What's new</span>
+      <button type="button" class="whatsnew__close" id="whatsnew-close" aria-label="Close">&times;</button>
+    </div>
+    <p class="whatsnew__date">June 20, 2026</p>
+    <ul class="whatsnew__list">
+      <li>Your memory is now a map. The Memory tab flips to a 3D globe of everything you have told Inlet — spin it, and click any node to open that memory's blob on Walrus.</li>
+      <li>Proof it changed, on demand. Open "How Inlet sees you" and reveal Inlet on day one against Inlet now, side by side, with the dated calls it learned from.</li>
+      <li>Sign in with Sui. You can now connect a Sui wallet so your memory is tied to an address you own, not just a name — the account still lives on Walrus mainnet.</li>
+      <li>Sturdier on mainnet. Walrus writes now finish cleanly without false "pending" flags, and a model fallback keeps the chat answering even if the primary model hiccups.</li>
+      <li>A new look and a new mascot to go with it.</li>
+    </ul>
+    <p class="whatsnew__date">June 12, 2026</p>
+    <ul class="whatsnew__list">
+      <li>Fixed a settling bug from the opener. The results feed reported the match as finished a few minutes before the score arrived, so it was read as a 0-0 and every "Mexico win" call was marked a loss. A finished match now needs a real score before anything is judged against it.</li>
+      <li>One bet is now counted once. If you restate the same prediction across several messages, the settler treats it as one position and records a single result, instead of one win or loss per message.</li>
+      <li>Corrected the records already affected and wrote the correction to Walrus, so the fix is on the permanent record next to the mistake.</li>
+    </ul>
+    <p class="whatsnew__date">June 11, 2026</p>
+    <ul class="whatsnew__list">
+      <li>Long-term memory tested at scale: 200 memories written to Walrus mainnet, and Inlet still recalls day-one facts when the store is 200 deep. You can try that profile yourself, see "Try a memory that is already 200 deep" below.</li>
+      <li>Inlet now puts its own pick on the record before each match and is judged by the same settler as everyone else.</li>
+      <li>Replies cite your past calls by date.</li>
+    </ul>
+    <p class="whatsnew__date">June 10, 2026</p>
+    <ul class="whatsnew__list">
+      <li>Results watcher and settler: finished matches are checked against your stored predictions and marked HIT or MISS in your memory.</li>
+      <li>Leaderboard across all users, built from settled predictions.</li>
+    </ul>
+  </dialog>
+
+  <div class="prose">
+    <h2>What it is</h2>
+    <p>
+      Inlet is a World Cup 2026 prediction assistant that remembers what you tell it. You give
+      it predictions and opinions about teams, players, and matches; it stores each one and
+      brings the relevant ones back the next time you talk to it, even days later. The memory is
+      not kept in the app. It lives in a MemWalAccount on Sui mainnet, written to Walrus, so the
+      agent holds nothing of its own between sessions and everything it knows about you comes
+      from there.
+    </p>
+
+    <h2>How it works</h2>
+    <p>Every turn runs one loop:</p>
+    <ol>
+      <li>You enter a name. That name is your namespace inside the shared account, which keeps your memories separate from everyone else's.</li>
+      <li>You send a message. Inlet runs a semantic recall over your namespace and pulls the memories closest in meaning to what you said.</li>
+      <li>It also loads its current model of you, a short profile built from past sessions. The reply is written with both in front of the model, so it can build on an earlier answer and match its tone to your record.</li>
+      <li>If your message held a prediction or an opinion, Inlet writes a short, clean version of it back to Walrus.</li>
+      <li>After replying, it updates the profile in the background, your biases, your confidence, your running record, and stores the new version on Walrus, so the next answer is shaped by it.</li>
+    </ol>
+
+    <h2>What makes the memory real</h2>
+    <p>
+      A memory that only gets read back is closer to a log. For the memory to matter it has to change
+      what the agent does. Inlet keeps two kinds, and the second is the one that changes its behaviour.
+    </p>
+    <ul>
+      <li><b>What you said.</b> Each prediction or opinion, stored as a clean fact and recalled by meaning. This is the record.</li>
+      <li><b>What Inlet has worked out about you.</b> A short, evolving profile of you as a predictor: the teams you back, how confident you tend to be and whether that confidence has paid off, how you react after a loss, and your running track record. Inlet rewrites this on Walrus as you talk, in its own namespace so it never crowds the recall of your actual picks.</li>
+    </ul>
+    <p>
+      Because every reply is written with that profile in front of the model, the same message gets a
+      different answer as the profile fills in. On day one Inlet has no profile and takes a confident
+      pick at face value. After a few days of real calls it knows you are, say, three for nine when you
+      claim to be certain and that you always back the host nation, so it pushes back before you commit
+      instead of nodding along. It is not being fed World Cup facts; it is being fed you.
+    </p>
+    <p>
+      Every version of the profile is stored with a timestamp, so the change is something you can read,
+      not a claim. The Profile tab on the try page shows the current model of you next to where it
+      started, Inlet on day one against Inlet now.
+    </p>
+
+    <h2>How to use it</h2>
+    <ol>
+      <li>Open the try page from the Try Inlet link at the top and enter a name. Use the same name whenever you return.</li>
+      <li>Tell it your calls: "France wins and Mbappé is top scorer", "England are overrated".</li>
+      <li>Come back later and ask what you predicted, or change your mind and watch it catch the contradiction.</li>
+      <li>Open the Profile tab in the memory panel to read Inlet's current model of you, and how it compares to day one.</li>
+      <li>Press "Hot takes" to convene two opinionated agents who read your picks and argue about them.</li>
+    </ol>
+
+    <h2>Everything it does</h2>
+    <ul>
+      <li><b>Permanent memory.</b> Every prediction and opinion becomes a blob on Walrus mainnet with a public id you can open on Walruscan. Nothing is kept only in the app.</li>
+      <li><b>Settled record.</b> A watcher follows real match results, and a settler marks each stored prediction HIT or MISS in your memory, with the actual score. Nothing is self-reported.</li>
+      <li><b>Leaderboard.</b> Every user is ranked by settled record. Only predictions stored before kickoff count.</li>
+      <li><b>Dossier.</b> The evolving profile described above, rewritten on Walrus after each conversation, with the first version kept so you can compare day one to now.</li>
+      <li><b>Inlet plays too.</b> It puts its own pick on the record before each kickoff, under its own name, and the same settler judges it by the same rules as everyone else.</li>
+      <li><b>Hot-take panel.</b> Two opinionated agents, a Believer and a Hater, read your stored picks and argue about them. Their takes are written back to your memory, so Inlet can bring the debate up later.</li>
+      <li><b>While you were away.</b> Returning users open with a digest of what settled and what the panel said since their last visit, computed from memory alone.</li>
+      <li><b>Citations by date.</b> Replies refer to your past calls with the date they were stored ("back on 11 June you told me...").</li>
+      <li><b>Memory from the terminal.</b> A command-line tool reads the same account: list your memories, run a recall, or convene the panel without the web app. One memory, more than one application.</li>
+      <li><b>Tested, not assumed.</b> I ran the same conversations with memory on and off: with memory on, the agent surfaced the earlier session every time; with memory off it asked "what prediction are you referring to?". The ablation data, the 200-memory study, and the recall-at-scale numbers are all in the <a href="/experiment/memory-at-scale">research</a>.</li>
+    </ul>
+
+    <h2>Try a memory that is already 200 deep</h2>
+    <p>
+      You do not have to build a history yourself to see the long-term part. On June 11, 2026 I
+      wrote 200 memories for one synthetic user to Walrus mainnet, a simulated month of
+      predictions, settled results, and personal details, with six distinctive facts planted on
+      day one. That profile is live: open Try Inlet at the top and connect with the name
+      <code>research-lh-fdd822</code>.
+    </p>
+    <ul>
+      <li>The Memory tab lists the stored history, each entry with its link to the blob on Walrus.</li>
+      <li>Ask "is there any venue I avoid predicting?" or "what did I promise to do about my goldfish?". The answer comes from a fact buried under roughly 190 newer memories.</li>
+      <li>The Profile tab shows the dossier Inlet built from that whole history.</li>
+    </ul>
+    <p>
+      It is a shared demo profile, so anything you tell it gets stored there too. The full method
+      and checkpoint numbers are in the <a href="/experiment/memory-at-scale">research</a>.
+    </p>
+
+    <h2>What I changed</h2>
+    <p>
+      I did not modify Walrus or the MemWal SDK. The work is in how memory is used around them:
+    </p>
+    <ul>
+      <li><b>I store a clean fact, not the chat.</b> Each turn the model emits one declarative sentence to remember ("The user predicts France will win"), and that, not the raw conversation, is what goes to Walrus. Recall then matches on meaning instead of on chat noise.</li>
+      <li><b>The name is the whole identity.</b> No accounts or passwords. A name maps to a namespace inside one MemWalAccount, which is enough to isolate users and to make the same memory portable to other apps.</li>
+      <li><b>I answer before I save.</b> Writing to a public network is the slow step, so the reply is returned first and the write happens in the background. The same goes for updating the profile. I measured the cost of recall as memory grows (see the <a href="/experiment/memory-at-scale">research</a>).</li>
+      <li><b>A local mirror for instant display.</b> The memory panel reads a lightweight local copy so it loads instantly, while Walrus stays the source of truth and the panel can be rebuilt from it.</li>
+      <li><b>Agents coordinate through the memory, not through each other.</b> The hot-take panel agents read your namespace and write their takes back into it, and Inlet recalls them later. No agent calls another directly; the shared memory is the only channel.</li>
+    </ul>
+
+    <h2>How it is built</h2>
+    <figure class="arch-figure">
+      <svg class="arch-sketch" viewBox="0 0 760 330" role="img" aria-label="Workflow: you talk to Inlet, Inlet saves and recalls memories on Walrus, with a fast local copy as fallback" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 9 5 L 0 9" fill="none" stroke="var(--fg-secondary)" stroke-width="1.6" stroke-linecap="round" />
+          </marker>
+        </defs>
+
+        <!-- you -->
+        <rect x="22" y="112" width="108" height="62" rx="12" fill="var(--code-bg)" stroke="var(--fg-secondary)" stroke-width="1.5" transform="rotate(-0.6 76 143)" />
+        <text x="76" y="151" text-anchor="middle" class="t-big" transform="rotate(-0.6 76 143)">you</text>
+
+        <!-- agent -->
+        <rect x="272" y="112" width="166" height="62" rx="12" fill="var(--code-bg)" stroke="var(--fg-secondary)" stroke-width="1.5" transform="rotate(0.5 355 143)" />
+        <text x="355" y="142" text-anchor="middle" class="t-big">Inlet</text>
+        <text x="355" y="163" text-anchor="middle" class="t-sub">the agent</text>
+
+        <!-- walrus -->
+        <rect x="540" y="88" width="200" height="110" rx="14" fill="var(--code-bg)" stroke="var(--fg)" stroke-width="2.2" transform="rotate(-0.4 640 143)" />
+        <text x="640" y="128" text-anchor="middle" class="t-big">Walrus memory</text>
+        <text x="640" y="152" text-anchor="middle" class="t-sub">permanent, on Sui mainnet</text>
+        <text x="640" y="176" text-anchor="middle" class="t-sub">the real memory</text>
+
+        <!-- you <-> agent -->
+        <path d="M 132 128 C 180 124, 225 124, 268 127" fill="none" stroke="var(--fg-secondary)" stroke-width="1.5" marker-end="url(#arr)" />
+        <text x="200" y="112" text-anchor="middle" class="t-lbl" transform="rotate(-1 200 112)">ask or tell</text>
+        <path d="M 268 158 C 225 162, 180 162, 132 159" fill="none" stroke="var(--fg-secondary)" stroke-width="1.5" marker-end="url(#arr)" />
+        <text x="200" y="186" text-anchor="middle" class="t-lbl" transform="rotate(0.8 200 186)">reply</text>
+
+        <!-- agent <-> walrus -->
+        <path d="M 440 127 C 475 123, 505 123, 536 126" fill="none" stroke="var(--fg-secondary)" stroke-width="1.5" marker-end="url(#arr)" />
+        <text x="488" y="111" text-anchor="middle" class="t-lbl" transform="rotate(1 488 111)">save every fact</text>
+        <path d="M 536 159 C 505 163, 475 163, 444 160" fill="none" stroke="var(--fg-secondary)" stroke-width="1.5" marker-end="url(#arr)" />
+        <text x="488" y="187" text-anchor="middle" class="t-lbl" transform="rotate(-0.8 488 187)">recall by meaning</text>
+
+        <!-- local copy -->
+        <rect x="272" y="246" width="166" height="60" rx="12" fill="none" stroke="var(--fg-secondary)" stroke-width="1.5" stroke-dasharray="7 5" transform="rotate(-0.7 355 276)" />
+        <text x="355" y="274" text-anchor="middle" class="t-big t-mid">fast local copy</text>
+        <text x="355" y="295" text-anchor="middle" class="t-sub">Rust, on my server</text>
+
+        <!-- agent -> local copy (dashed) -->
+        <path d="M 355 176 C 352 200, 352 220, 355 242" fill="none" stroke="var(--fg-secondary)" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arr)" />
+        <text x="245" y="218" text-anchor="middle" class="t-lbl">only when Walrus</text>
+        <text x="245" y="238" text-anchor="middle" class="t-lbl">is slow</text>
+
+        <!-- walrus -> local copy (dashed) -->
+        <path d="M 600 200 C 560 240, 500 264, 444 272" fill="none" stroke="var(--fg-secondary)" stroke-width="1.5" stroke-dasharray="6 5" marker-end="url(#arr)" />
+        <text x="552" y="262" text-anchor="middle" class="t-lbl" transform="rotate(2 552 262)">keeps a copy</text>
+      </svg>
+    </figure>
+    <p>
+      Three parts. You talk to Inlet. Inlet keeps everything it learns about you on Walrus, a
+      public storage network on Sui mainnet, where each memory becomes a small permanent record
+      with its own id that anyone can look up. Next to that sits a fast local copy on my server,
+      a small Rust service with a database. It owns nothing: everything in it is a copy of what
+      is already on Walrus.
+    </p>
+    <p>
+      Why two places. Walrus is the memory I trust: permanent, public, portable out of my app,
+      and better at finding the right memory by meaning. But reading from a public network takes
+      a second or two, and sometimes there is a queue. A chat that hangs feels broken. So Inlet
+      asks Walrus first on every turn, and only if Walrus has not answered within about four and
+      a half seconds does it fall back to the local copy. The copy also covers the short gap
+      right after a new memory is saved, while Walrus is still indexing it.
+    </p>
+    <p>
+      What I found by measuring both: the local copy answers around two hundred times faster, 8
+      milliseconds against 1.7 seconds, but it is much worse at picking the right memory; in
+      tests it agreed with Walrus on fewer than one in five results. That settled the design.
+      Fast but wrong is still wrong, so Walrus stays the source of truth and the local copy
+      stays a fallback for slow moments. This mattered once already: when the Walrus relayer had
+      an outage on June 10, 2026, Inlet kept talking from the copy, and every memory from that
+      window was retried onto Walrus afterward, so the permanent record has no gap.
+    </p>
+
+    <p><a href="/experiment/memory-at-scale">Read the research →</a></p>
+  </div>
+
+  <style>
+    .inlet-logo { display: flex; justify-content: center; margin: 1rem 0 2rem; }
+    .inlet-logo__img { width: 240px; max-width: 72%; height: auto; }
+    .inlet-meta { display: flex; flex-wrap: wrap; justify-content: center; }
+
+    /* Hand-drawn workflow sketch */
+    .arch-figure { margin: 1rem 0 1.5rem; }
+    .arch-sketch { width: 100%; max-width: 46rem; height: auto; display: block; margin: 0 auto; }
+    .arch-sketch text {
+      font-family: 'Shifty Notes', 'Caveat', 'Segoe Print', 'Comic Sans MS', cursive;
+      fill: var(--fg);
+    }
+    .arch-sketch .t-big { font-size: 26px; }
+    .arch-sketch .t-sub { font-size: 17px; fill: var(--fg-secondary); }
+    .arch-sketch .t-lbl { font-size: 18px; fill: var(--fg-secondary); }
+
+    /* "What's new" button in the meta row, styled to sit beside the links */
+    .whatsnew-btn {
+      font: inherit; font-size: 0.85rem; color: var(--fg-secondary);
+      background: none; border: 1px solid var(--border); border-radius: 4px;
+      padding: 0 0.5rem; cursor: pointer; line-height: 1.5;
+    }
+    .whatsnew-btn:hover { color: var(--fg); }
+
+    /* Small changelog dialog */
+    .whatsnew {
+      max-width: 30rem; width: calc(100% - 2rem); margin: auto;
+      border: 1px solid var(--border); border-radius: 8px;
+      background: var(--bg); color: var(--fg); padding: 1rem 1.25rem;
+    }
+    .whatsnew::backdrop { background: rgba(0, 0, 0, 0.5); }
+    .whatsnew__head { display: flex; justify-content: space-between; align-items: center; }
+    .whatsnew__title { font-weight: 600; }
+    .whatsnew__close {
+      background: none; border: none; color: var(--fg-secondary);
+      font-size: 1.2rem; line-height: 1; cursor: pointer; padding: 0;
+    }
+    .whatsnew__close:hover { color: var(--fg); }
+    .whatsnew__date { font-size: 0.8rem; color: var(--fg-secondary); margin: 0.75rem 0 0.25rem; }
+    .whatsnew__list { margin: 0; padding-left: 1.1rem; }
+    .whatsnew__list li { font-size: 0.85rem; line-height: 1.5; }
+    .whatsnew__list li + li { margin-top: 0.25rem; }
+  </style>
+
+  <script>
+    const dlg = document.getElementById('whatsnew') as HTMLDialogElement | null;
+    document.getElementById('whatsnew-open')?.addEventListener('click', () => dlg?.showModal());
+    document.getElementById('whatsnew-close')?.addEventListener('click', () => dlg?.close());
+    dlg?.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  </script>
+</Base>
