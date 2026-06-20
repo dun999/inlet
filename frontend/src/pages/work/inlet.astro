@@ -30,6 +30,7 @@ import Base from '../../layouts/Base.astro';
       <span class="whatsnew__title">What's new</span>
       <button type="button" class="whatsnew__close" id="whatsnew-close" aria-label="Close">&times;</button>
     </div>
+    <div class="whatsnew__body">
     <p class="whatsnew__date">June 20, 2026</p>
     <ul class="whatsnew__list">
       <li>Your memory is now a map. The Memory tab flips to a 3D globe of everything you have told Inlet — spin it, and click any node to open that memory's blob on Walrus.</li>
@@ -55,6 +56,7 @@ import Base from '../../layouts/Base.astro';
       <li>Results watcher and settler: finished matches are checked against your stored predictions and marked HIT or MISS in your memory.</li>
       <li>Leaderboard across all users, built from settled predictions.</li>
     </ul>
+    </div>
   </dialog>
 
   <div class="prose">
@@ -71,7 +73,7 @@ import Base from '../../layouts/Base.astro';
     <h2>How it works</h2>
     <p>Every turn runs one loop:</p>
     <ol>
-      <li>You enter a name. That name is your namespace inside the shared account, which keeps your memories separate from everyone else's.</li>
+      <li>You connect a Sui wallet or enter a name. Either one becomes your namespace inside the shared account, which keeps your memories separate from everyone else's — a wallet ties them to an address you own.</li>
       <li>You send a message. Inlet runs a semantic recall over your namespace and pulls the memories closest in meaning to what you said.</li>
       <li>It also loads its current model of you, a short profile built from past sessions. The reply is written with both in front of the model, so it can build on an earlier answer and match its tone to your record.</li>
       <li>If your message held a prediction or an opinion, Inlet writes a short, clean version of it back to Walrus.</li>
@@ -96,25 +98,28 @@ import Base from '../../layouts/Base.astro';
     </p>
     <p>
       Every version of the profile is stored with a timestamp, so the change is something you can read,
-      not a claim. The Profile tab on the try page shows the current model of you next to where it
+      not a claim. The "How Inlet sees you" tab reveals the current model of you next to where it
       started, Inlet on day one against Inlet now.
     </p>
 
     <h2>How to use it</h2>
     <ol>
-      <li>Open the try page from the Try Inlet link at the top and enter a name. Use the same name whenever you return.</li>
+      <li>Open Try Inlet at the top, then connect a Sui wallet or enter a name. Use the same one whenever you return.</li>
       <li>Tell it your calls: "France wins and Mbappé is top scorer", "England are overrated".</li>
       <li>Come back later and ask what you predicted, or change your mind and watch it catch the contradiction.</li>
-      <li>Open the Profile tab in the memory panel to read Inlet's current model of you, and how it compares to day one.</li>
+      <li>Open the Memory tab and flip it to the 3D globe — every memory is a node you can spin through and click to open on Walrus.</li>
+      <li>Open "How Inlet sees you" to read Inlet's current model of you, and reveal Inlet on day one against Inlet now.</li>
       <li>Press "Hot takes" to convene two opinionated agents who read your picks and argue about them.</li>
     </ol>
 
     <h2>Everything it does</h2>
     <ul>
       <li><b>Permanent memory.</b> Every prediction and opinion becomes a blob on Walrus mainnet with a public id you can open on Walruscan. Nothing is kept only in the app.</li>
+      <li><b>Your address, your memory.</b> Connect a Sui wallet and your namespace becomes the address you own, not just a name — either way the memory is portable and lives on Walrus mainnet.</li>
       <li><b>Settled record.</b> A watcher follows real match results, and a settler marks each stored prediction HIT or MISS in your memory, with the actual score. Nothing is self-reported.</li>
       <li><b>Leaderboard.</b> Every user is ranked by settled record. Only predictions stored before kickoff count.</li>
       <li><b>Dossier.</b> The evolving profile described above, rewritten on Walrus after each conversation, with the first version kept so you can compare day one to now.</li>
+      <li><b>Memory map.</b> The Memory tab opens as a 3D globe of everything you've told Inlet — spin it, and every node is one memory you can click to open its blob on Walrus.</li>
       <li><b>Inlet plays too.</b> It puts its own pick on the record before each kickoff, under its own name, and the same settler judges it by the same rules as everyone else.</li>
       <li><b>Hot-take panel.</b> Two opinionated agents, a Believer and a Hater, read your stored picks and argue about them. Their takes are written back to your memory, so Inlet can bring the debate up later.</li>
       <li><b>While you were away.</b> Returning users open with a digest of what settled and what the panel said since their last visit, computed from memory alone.</li>
@@ -147,7 +152,7 @@ import Base from '../../layouts/Base.astro';
     </p>
     <ul>
       <li><b>I store a clean fact, not the chat.</b> Each turn the model emits one declarative sentence to remember ("The user predicts France will win"), and that, not the raw conversation, is what goes to Walrus. Recall then matches on meaning instead of on chat noise.</li>
-      <li><b>The name is the whole identity.</b> No accounts or passwords. A name maps to a namespace inside one MemWalAccount, which is enough to isolate users and to make the same memory portable to other apps.</li>
+      <li><b>A name — or a wallet — is the whole identity.</b> No passwords. A name or a connected Sui address maps to a namespace inside one MemWalAccount, which is enough to isolate users and to make the same memory portable to other apps.</li>
       <li><b>I answer before I save.</b> Writing to a public network is the slow step, so the reply is returned first and the write happens in the background. The same goes for updating the profile. I measured the cost of recall as memory grows (see the <a href="/experiment/memory-at-scale">research</a>).</li>
       <li><b>A local mirror for instant display.</b> The memory panel reads a lightweight local copy so it loads instantly, while Walrus stays the source of truth and the panel can be rebuilt from it.</li>
       <li><b>Agents coordinate through the memory, not through each other.</b> The hot-take panel agents read your namespace and write their takes back into it, and Inlet recalls them later. No agent calls another directly; the shared memory is the only channel.</li>
@@ -259,11 +264,13 @@ import Base from '../../layouts/Base.astro';
     /* Small changelog dialog */
     .whatsnew {
       max-width: 30rem; width: calc(100% - 2rem); margin: auto;
+      max-height: 78vh; display: flex; flex-direction: column;
       border: 1px solid var(--border); border-radius: 8px;
       background: var(--bg); color: var(--fg); padding: 1rem 1.25rem;
     }
     .whatsnew::backdrop { background: rgba(0, 0, 0, 0.5); }
-    .whatsnew__head { display: flex; justify-content: space-between; align-items: center; }
+    .whatsnew__head { flex: none; display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+    .whatsnew__body { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -0.4rem; padding: 0.5rem 0.4rem 0; }
     .whatsnew__title { font-weight: 600; }
     .whatsnew__close {
       background: none; border: none; color: var(--fg-secondary);
