@@ -1,0 +1,727 @@
+/* The page clips its own horizontal overflow so the full-bleed shelf and the
+   cards that fly past the edges never spawn a scrollbar. */
+body { overflow-x: clip; }
+.trywrap { max-width: 1100px; margin: 0 auto; }
+.tryhead { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.4rem; }
+.tryhead h1 { margin-bottom: 0; }
+.tryhead__who { font-size: 0.85rem; color: var(--fg-secondary); white-space: nowrap; }
+.tryhead__sub { font-size: 0.9rem; color: var(--fg-secondary); margin-bottom: 1.25rem; max-width: 46rem; }
+
+.inlet { margin: 0; }
+/* Elegant, slim scrollbars for every scroll area inside the app (lists, panels, sheets). */
+.inlet [class*="scroll"], .inlet__mems, .inlet__lb, .persona__detailpanel, .persona__sheetbody, .inlet__profile {
+  scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 22%, transparent) transparent;
+}
+.inlet ::-webkit-scrollbar { width: 9px; height: 9px; }
+.inlet ::-webkit-scrollbar-track { background: transparent; }
+.inlet ::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  border: 2px solid transparent; background-clip: padding-box; border-radius: 999px;
+}
+.inlet ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--ink) 34%, transparent); background-clip: padding-box; }
+.inlet ::-webkit-scrollbar-corner { background: transparent; }
+.inlet__connect { max-width: 46rem; margin: 0 auto; }
+.inlet__label { display: block; font-size: 0.9rem; color: var(--fg-secondary); margin-bottom: 0.5rem; }
+.inlet__row { display: flex; gap: 0.5rem; }
+.inlet input[type="text"] {
+  font: inherit; font-size: 0.95rem; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 4px; padding: 0.5rem 0.6rem; min-width: 0;
+}
+.inlet input[type="text"]:focus { outline: 1px solid var(--fg-secondary); }
+.inlet button {
+  font: inherit; font-size: 0.9rem; cursor: pointer; color: var(--bg); background: var(--fg);
+  border: 1px solid var(--fg); border-radius: 4px; padding: 0.45rem 0.9rem; white-space: nowrap;
+}
+.inlet button:hover { opacity: 0.85; }
+.inlet button:disabled { opacity: 0.45; cursor: not-allowed; }
+.inlet button.ghost { color: var(--fg); background: transparent; border-color: var(--border); }
+.inlet button.ghost:hover { opacity: 1; border-color: var(--fg-secondary); }
+/* Simple, consistent text-chip buttons (Memory header, Arc refresh, etc.) */
+.inlet .linkbtn {
+  font: inherit; font-size: 0.78rem; font-weight: 500; letter-spacing: -0.01em;
+  color: var(--fg-secondary); background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border: none; border-radius: 7px; padding: 0.28rem 0.62rem; cursor: pointer;
+  text-decoration: none; transition: background .15s ease, color .15s ease;
+}
+.inlet .linkbtn:hover { background: color-mix(in srgb, var(--ink) 11%, transparent); color: var(--ink); }
+.inlet__status { margin-top: 0.5rem; font-size: 0.85rem; color: var(--fg-secondary); min-height: 1rem; }
+
+/* ===========================================================================
+   THE SHELF — a horizontal, swipeable lineup of soft cards.
+   Chat leads; each next card peeks at the edge (scroll-snap), like an
+   e-commerce shelf or the Apple lineup. Drag, swipe, wheel, arrows, or dots.
+   =========================================================================== */
+.inlet__app { display: none; }
+/* Full-bleed: the shelf spans the whole viewport and breaks out of the centred
+   column, so the active card is large and its neighbours fly past the page edges. */
+.inlet__app.on {
+  display: flex; flex-direction: column; gap: 0.9rem; height: clamp(460px, 64vh, 620px);
+  width: 100vw; margin-left: calc(50% - 50vw);
+}
+.stagewrap { position: relative; flex: 1; min-height: 0; }
+/* World Cup 26 "vibe": modern flat single-colour shapes in the gutters behind the
+   opaque cards (the .wcid layer below). No gradients, no two colours combined —
+   colour only ever shows in the gutters the full-bleed shelf flies across. */
+
+/* WC26 identity, in the gutters behind the opaque cards: two large flat single-colour
+   panels anchored to the page edges, one clean accent ring, generated raster assets
+   (ball, trophy) and the mascot peeking in. One clear colour per element, no blends. */
+.wcid { position: absolute; inset: -3rem 0; z-index: 0; pointer-events: none; overflow: hidden; }
+.wcpanel { position: absolute; display: block; border-radius: 40px; }
+.wcpanel--l { left: -7rem; top: 6%; width: 18rem; height: 27rem; background: var(--wc-blue); transform: rotate(-8deg); }
+.wcpanel--r { right: -8rem; bottom: 4%; width: 20rem; height: 25rem; background: var(--wc-red); transform: rotate(7deg); }
+.wcring { position: absolute; right: 5.5%; top: 12%; width: 7rem; height: 7rem; border-radius: 50%; border: 0.75rem solid var(--wc-green); display: block; }
+.wcasset { position: absolute; display: block; height: auto; }
+.wcasset--ball { left: 4.5%; bottom: 11%; width: 5rem; transform: rotate(-8deg); }
+.wcasset--trophy { right: 9%; top: 40%; width: 4.2rem; }
+.wcasset--mascot { left: -2.5rem; bottom: -1.2rem; width: 11rem; }
+@media (max-width: 700px) {
+  .wcpanel--r, .wcring, .wcasset--trophy { display: none; }
+  .wcpanel--l { width: 11rem; height: 18rem; left: -4.5rem; top: 10%; }
+  .wcasset--ball { width: 3.4rem; left: 4%; }
+  .wcasset--mascot { width: 7rem; left: -1.8rem; }
+}
+
+/* "WE ARE 26" wordmark — straight horizontal, solid black, chunky rounded font. */
+.trywrap { position: relative; }
+.tryhead, .tryhead__sub, .back-link, .inlet__today { position: relative; z-index: 1; }
+.wc26mark {
+  position: relative; z-index: 1;
+  width: fit-content; margin: 0 auto -0.1rem; font-family: "Baloo 2", var(--font-display); font-weight: 800;
+  font-size: clamp(1.5rem, 3.4vw, 2.5rem); letter-spacing: 0.01em; line-height: 1; color: var(--ink);
+}
+/* Header decoration — a few large flat single-colour discs across the full viewport
+   width, behind the title. One clear colour each. */
+.headdeco { position: absolute; top: -0.5rem; left: calc(50% - 50vw); width: 100vw; height: 11rem; z-index: 0; pointer-events: none; }
+.headdeco > * { position: absolute; }
+.headdeco__disc { border-radius: 50%; display: block; }
+.headdeco__disc--a { background: var(--wc-sun); left: 6%; top: 22%; width: 3rem; height: 3rem; }
+.headdeco__disc--b { background: var(--wc-green); left: 86%; top: 30%; width: 2rem; height: 2rem; }
+.headdeco__disc--c { background: var(--wc-blue); left: 78%; top: 60%; width: 1.4rem; height: 1.4rem; }
+@media (max-width: 760px) { .headdeco { display: none; } }
+
+/* Astro's dev-only toolbar isn't part of the page — keep it out of the way. */
+astro-dev-toolbar { display: none !important; }
+.stage { position: relative; height: 100%; overflow: hidden; touch-action: pan-y; }
+
+/* Coverflow: the active card is centred and sharp; its neighbours sit behind it on
+   both sides, scaled down and dimmed, peeking out. Bring one forward to read it. */
+.ilcard {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: min(680px, 88%);
+  display: flex; flex-direction: column; min-width: 0; overflow: hidden;
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.10);
+  transform: translateX(-50%); transform-origin: center center;
+  transition: transform .5s cubic-bezier(.32, .72, 0, 1), opacity .5s ease, filter .5s ease, box-shadow .5s ease;
+  will-change: transform, opacity;
+}
+.ilcard.is-active { box-shadow: 0 22px 60px rgba(0, 0, 0, 0.16); }
+@media (min-width: 980px) { .ilcard { width: min(1080px, 70%); } }
+.ilcard__head {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 0.7rem;
+  padding: 1rem 1.3rem; border-bottom: 1px solid var(--line);
+}
+.ilcard__title { font-family: var(--font-display); letter-spacing: -0.015em; font-weight: 600; font-size: 1.2rem; color: var(--ink); }
+.ilcard__sub { font-family: var(--font-body); font-size: 0.82rem; color: var(--ink-2); }
+.ilcard__body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 1rem 1.15rem; overflow: hidden; }
+.chatbody { padding-bottom: 0.9rem; }
+.groupbody { position: relative; padding: 0.85rem 0.9rem; }
+
+.shelfnav {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 50; cursor: pointer;
+  width: 2.6rem; height: 2.6rem; border-radius: 50%; padding: 0;
+  font-family: var(--font-display); font-size: 1.5rem; line-height: 1;
+  background: var(--card); color: var(--ink); border: 1px solid var(--line-2);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12); display: grid; place-items: center;
+  transition: transform .2s, border-color .2s, color .2s, opacity .2s;
+}
+.shelfnav:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
+.shelfnav:disabled { opacity: 0; pointer-events: none; }
+.shelfnav.prev { left: 0.2rem; }
+.shelfnav.next { right: 0.2rem; }
+
+.shelfdots { flex: none; display: flex; gap: 0.45rem; justify-content: center; align-items: center; padding: 0.2rem 0 0.3rem; }
+.shelfdot { width: 7px; height: 7px; padding: 0; border: none; border-radius: 50%; background: var(--line-2); cursor: pointer; transition: background .25s ease, transform .25s ease; }
+.shelfdot:hover { background: var(--ink-2); }
+.shelfdot.on { background: var(--ink-2); transform: scale(1.15); }
+
+/* Conversation: messages scroll, the composer is pinned to the bottom of the card */
+.inlet__msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 0.55rem; padding-right: 0.4rem; }
+
+/* Chat bubbles: user on the right, Inlet on the left */
+.inlet__msg { display: flex; flex-direction: column; max-width: 80%; }
+.inlet__msg.user { align-self: flex-end; align-items: flex-end; }
+.inlet__msg.agent, .inlet__msg.error { align-self: flex-start; align-items: flex-start; }
+.inlet__bubble { font-size: 0.95rem; line-height: 1.5; white-space: pre-wrap; padding: 0.55rem 0.8rem; border-radius: 14px; }
+.inlet__msg.user .inlet__bubble { background: var(--fg); color: var(--bg); border-bottom-right-radius: 4px; }
+.inlet__msg.agent .inlet__bubble { background: var(--code-bg); color: var(--fg); border-bottom-left-radius: 4px; }
+.inlet__msg.error .inlet__bubble { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+.inlet__saved { margin-top: 0.25rem; font-size: 0.72rem; color: var(--fg-secondary); }
+
+/* Markdown rendered inside agent bubbles */
+.inlet__bubble table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; margin-bottom: 0.5rem; font-size: 0.9em; }
+.inlet__bubble th, .inlet__bubble td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; }
+.inlet__bubble th { background: var(--code-bg); font-weight: 600; }
+.inlet__bubble p { margin-bottom: 0.5rem; }
+.inlet__bubble p:last-child { margin-bottom: 0; }
+.inlet__bubble ul, .inlet__bubble ol { padding-left: 1.25rem; margin-bottom: 0.5rem; }
+.inlet__bubble li { margin-bottom: 0.25rem; }
+.inlet__bubble strong { font-weight: 600; }
+.inlet__bubble img { max-width: 100%; height: auto; border-radius: 6px; margin-top: 0.75rem; display: block; }
+
+/* Pundit agents: each gets its own labelled bubble with a coloured accent */
+.inlet__who2 { font-size: 0.72rem; font-weight: 600; margin-bottom: 0.2rem; }
+.inlet__msg.believer .inlet__who2 { color: #2e9e5b; }
+.inlet__msg.hater .inlet__who2 { color: #e0564f; }
+.inlet__msg.believer .inlet__bubble { border-left: 3px solid #2e9e5b; }
+.inlet__msg.hater .inlet__bubble { border-left: 3px solid #e0564f; }
+
+.inlet__composer { display: flex; gap: 0.5rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.inlet__composer input { flex: 1; }
+
+.inlet__railcap { font-size: 0.78rem; color: var(--fg-secondary); margin-bottom: 0.9rem; }
+
+.inlet__mems { flex: 1; overflow-y: auto; }
+.inlet__mem { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
+.inlet__mem:last-child { border-bottom: none; }
+.inlet__memtext { font-size: 0.9rem; }
+.inlet__memmeta { margin-top: 0.3rem; font-size: 0.75rem; color: var(--fg-secondary); }
+.inlet__blob { font-family: ui-monospace, Menlo, Consolas, monospace; }
+a.inlet__blob { color: var(--fg-secondary); text-decoration: none; border-bottom: 1px dotted var(--border); }
+a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary); }
+.inlet__acct { color: var(--fg-secondary); text-decoration: underline; text-underline-offset: 2px; }
+.inlet__acct:hover { color: var(--fg); }
+.inlet__muted { color: var(--fg-secondary); font-size: 0.85rem; }
+.inlet__spin { color: var(--fg-secondary); font-style: italic; animation: ilPulse 1.15s ease-in-out infinite; }
+
+/* Message + answer motion: every bubble eases in (any tab — chat, panel, digest, scout),
+   and an agent's reply reveals block-by-block so it builds in rather than snapping. */
+@keyframes ilMsgIn { from { opacity: 0; transform: translateY(9px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes ilReveal { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes ilPulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+.inlet__msg { animation: ilMsgIn .34s cubic-bezier(.2, .8, .2, 1) both; }
+.inlet__bubble > .il-reveal { animation: ilReveal .42s cubic-bezier(.32, .72, 0, 1) both; }
+.inlet__bubble.il-reveal { animation: ilReveal .42s cubic-bezier(.32, .72, 0, 1) both; }
+
+/* Profile pane: inlet's current model of the user, plus where it started (the before/after) */
+.inlet__profile { flex: 1; overflow-y: auto; }
+.inlet__doshead { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--fg-secondary); margin-bottom: 0.4rem; }
+.inlet__dossier { font-size: 0.92rem; line-height: 1.6; white-space: pre-wrap; }
+.inlet__dostime { margin-top: 0.5rem; font-size: 0.72rem; color: var(--fg-secondary); }
+.inlet__beforeafter { margin-top: 1.1rem; padding-top: 0.9rem; border-top: 1px solid var(--border); }
+.inlet__balabel { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: var(--fg-secondary); margin-bottom: 0.3rem; }
+.inlet__batext { font-size: 0.85rem; line-height: 1.55; white-space: pre-wrap; color: var(--fg-secondary); }
+
+/* ===== "How Inlet sees you" — mascot persona report, shareable to X ===== */
+.persona { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+.persona__hero { position: relative; display: flex; justify-content: center; align-items: flex-start; padding: 2.4rem 0 0.4rem; min-height: 150px;
+  transition: opacity .55s ease, transform .6s cubic-bezier(.32, .72, 0, 1); }
+.persona__mascot { position: relative; width: min(250px, 54%); flex: none; }
+.persona__mascot img { width: 100%; height: auto; display: block; }
+.persona__mascot.noimg { aspect-ratio: 3 / 2; border: 1px dashed var(--line-2); border-radius: 14px; display: grid; place-items: center; }
+.persona__mascot.noimg::after { content: 'drop inlet-mascot.png in /public'; font-size: 0.7rem; color: var(--ink-2); text-align: center; padding: 0 0.5rem; }
+/* Speech bubble parked to the right of the mascot at mid-height, tail pointing back at its head */
+.persona__cloud {
+  position: absolute; left: 60%; top: 42%; transform: translateY(-50%); max-width: 10.5rem;
+  background: var(--ink); color: var(--paper); border-radius: 14px; border-bottom-left-radius: 4px;
+  padding: 0.55rem 0.75rem; font-size: 0.84rem; line-height: 1.38;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14); z-index: 2;
+}
+.persona__cloud::after { content: ''; position: absolute; left: -5px; bottom: 10px; width: 11px; height: 11px; background: var(--ink); transform: rotate(45deg); border-radius: 2px; }
+.persona__reveal { align-self: center; margin: 0.2rem auto 0;
+  transition: opacity .55s ease, transform .6s cubic-bezier(.32, .72, 0, 1); }
+/* On reveal, the mascot + bubble + button drift away (longer, so the exit reads) before the sheet covers them */
+.persona.revealing .persona__hero { opacity: 0; transform: translateY(-16px) scale(.93); pointer-events: none; }
+.persona.revealing .persona__reveal { opacity: 0; transform: translateY(-12px) scale(.93); pointer-events: none; }
+
+/* The report is a slideable sheet (modal) that rises up inside the tab */
+.persona__report {
+  position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column;
+  background: var(--card); transform: translateY(102%);
+  transition: transform .5s cubic-bezier(.32, .72, 0, 1);
+}
+.persona__report.open { transform: translateY(0); }
+.persona__rephead { flex: none; display: flex; align-items: center; padding: 0 0 0.55rem; }
+/* .inlet prefix so it outranks the .inlet button slab fill and stays a plain text link */
+.inlet .persona__back { font: inherit; font-size: 0.82rem; font-weight: 500; color: var(--ink-2); background: none; border: none; cursor: pointer; padding: 0; }
+.inlet .persona__back:hover { color: var(--ink); opacity: 1; background: none; }
+.persona__sheetbody { flex: 1; min-height: 0; overflow: hidden; padding: 0.4rem 2px 0.2rem; display: flex; align-items: center; justify-content: center; }
+
+/* The 3 cards held like a poker hand: a centred fan, side cards rotated out, centre card
+   forward. Each card NAMES itself and carries a soft solid colour (Walrus green · purple ·
+   pink). Click a card → its content opens over a blurred backdrop. Hovering a card straightens
+   and lifts it to the front (the highlight). .inlet prefix outranks the .inlet button slab. */
+.persona__cards { position: relative; width: min(370px, 92%); height: 14rem; margin: 0 auto; }
+.inlet .persona__card { position: absolute; left: 50%; bottom: 0; width: 9.5rem; height: 13rem;
+  display: flex; flex-direction: column; text-align: left; transform-origin: bottom center;
+  border: 1.5px solid var(--line-2); border-radius: 18px; background: var(--elev); color: #1d1d1f;
+  padding: 1rem 0.95rem; cursor: pointer; font: inherit; letter-spacing: -0.01em;
+  white-space: normal; overflow: hidden;
+  transform: translateX(-50%) translateX(var(--tx)) translateY(var(--ty)) rotate(var(--rot));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+  transition: transform .34s cubic-bezier(.32, .72, 0, 1), box-shadow .34s ease, border-color .34s ease; }
+.inlet .persona__card[data-detail="stats"]  { --tx: -6.4rem; --ty: 0.2rem; --rot: -13deg; z-index: 1; background: var(--pcg-bg); border-color: var(--pcg-bd); color: #1d1d1f; }
+.inlet .persona__card[data-detail="read"]    { --tx: 0rem;    --ty: -0.6rem; --rot: 0deg;  z-index: 3; background: var(--pcp-bg); border-color: var(--pcp-bd); color: #1d1d1f; }
+.inlet .persona__card[data-detail="advice"]  { --tx: 6.4rem;  --ty: 0.2rem; --rot: 13deg;  z-index: 2; background: var(--pck-bg); border-color: var(--pck-bd); color: #1d1d1f; }
+/* Highlight: straighten, lift, scale, bring to front */
+.inlet .persona__card:hover, .inlet .persona__card:focus-visible {
+  transform: translateX(-50%) translateX(var(--tx)) translateY(-1.4rem) rotate(0deg) scale(1.07);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.24); z-index: 6; opacity: 1; outline: none; }
+.persona__cardnum { font-family: var(--font-display); font-size: 0.78rem; font-weight: 700; opacity: 0.5; }
+.persona__cardlabel { font-family: var(--font-display); font-weight: 600; font-size: 1.02rem; line-height: 1.18; letter-spacing: -0.01em; margin-top: 0.4rem; }
+.persona__cardwhat { font-size: 0.77rem; line-height: 1.38; color: rgba(29, 29, 31, 0.62); margin-top: 0.5rem; }
+
+.persona__vs { display: flex; align-items: baseline; gap: 0.45rem; flex-wrap: wrap; }
+.persona__vs .n { font-family: var(--font-display); font-size: 2.3rem; font-weight: 700; letter-spacing: -0.02em; }
+.persona__vs .who { font-size: 0.82rem; color: var(--ink-2); }
+.persona__vsmid { font-size: 0.82rem; color: var(--ink-2); }
+.persona__sarcnum { font-family: var(--font-display); font-size: 1.55rem; font-weight: 700; letter-spacing: -0.01em; }
+.persona__sarclab { font-size: 0.8rem; color: var(--ink-2); margin-left: 0.4rem; }
+.persona__meter { height: 10px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; margin-top: 0.6rem; }
+.persona__meterfill { height: 100%; border-radius: 999px; background: var(--ink); transition: width .7s cubic-bezier(.32, .72, 0, 1); }
+
+/* Apple-style detail: a full-screen modal that blurs the WHOLE main screen behind it.
+   Fixed + anchored at the app root (outside the transformed shelf) so it covers the viewport.
+   [hidden] MUST win over display:flex, or the invisible overlay eats hover + clicks. */
+.persona__detail { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
+  background: color-mix(in srgb, var(--paper) 48%, transparent); backdrop-filter: blur(16px) saturate(1.1); -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  opacity: 0; transition: opacity .3s ease; }
+.persona__detail[hidden] { display: none; }
+.persona__detail.open { opacity: 1; }
+/* Wide, generous content card centred on the main screen */
+.persona__detailframe { position: relative; width: min(640px, 94%); max-height: 86vh; display: flex; }
+.persona__detailpanel { width: 100%; max-height: 86vh; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 1.9rem 2rem 2rem;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.34);
+  transform: scale(.95); opacity: 0; transition: transform .34s cubic-bezier(.32, .72, 0, 1), opacity .34s ease; }
+.persona__detail.open .persona__detailpanel { transform: scale(1); opacity: 1; }
+/* .inlet prefix so the round close button outranks the .inlet button slab fill */
+.inlet .persona__detailclose { position: absolute; top: 0.85rem; right: 0.9rem; z-index: 2;
+  width: 2.1rem; height: 2.1rem; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
+  font-size: 1.15rem; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.inlet .persona__detailclose:hover { color: var(--ink); border-color: var(--line-2); background: var(--card); opacity: 1; }
+.persona__dtitle { font-family: var(--font-display); font-weight: 600; font-size: 1.4rem; letter-spacing: -0.015em; }
+.persona__dlabel { font-family: var(--font-body); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-2); margin: 1.3rem 0 0.5rem; }
+.persona__verdict { margin-top: 0.7rem; font-size: 1rem; color: var(--ink-2); }
+.persona__big { font-size: 1.05rem; line-height: 1.55; }
+.persona__blob { margin-top: 0.7rem; font-family: var(--font-mono); font-size: 0.82rem; }
+.persona__doscap { margin: 1.3rem 0 0.5rem; }
+.persona__share { display: flex; gap: 0.5rem; margin-top: 1.5rem; }
+
+@media (max-width: 560px) {
+  .persona__hero { flex-direction: column; align-items: center; }
+  .persona__cloud { position: static; transform: none; max-width: none; margin-bottom: 0.5rem; }
+  .persona__cloud::after { display: none; }
+  /* keep the poker fan but shrink it so it fits a phone width */
+  .persona__cards { width: 100%; height: 12.5rem; }
+  .inlet .persona__card { width: 8rem; height: 11.5rem; padding: 0.85rem 0.8rem; }
+  .inlet .persona__card[data-detail="stats"]  { --tx: -5rem; }
+  .inlet .persona__card[data-detail="advice"] { --tx: 5rem; }
+  .persona__detailpanel { padding: 1.05rem 1.1rem 1.15rem; }
+}
+
+/* Today strip: the real fixtures there are to call right now */
+.inlet__today { font-size: 0.8rem; color: var(--fg-secondary); margin: -0.6rem 0 1rem; }
+.inlet__today b { color: var(--fg); font-weight: 600; }
+
+/* Settlement chips: predictions judged against real results */
+.inlet__chip { display: inline-block; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.03em; padding: 0 0.35rem; border-radius: 3px; margin-right: 0.4rem; vertical-align: 1px; }
+.inlet__chip.hit { color: #2e9e5b; border: 1px solid #2e9e5b; }
+.inlet__chip.miss { color: #e0564f; border: 1px solid #e0564f; }
+.inlet__chip.panel { color: var(--fg-secondary); border: 1px solid var(--border); }
+
+.inlet__record { font-size: 0.78rem; color: var(--fg-secondary); white-space: nowrap; }
+.inlet__record b { color: var(--fg); }
+
+/* "While you were away": settlements and panel ambushes since the last visit */
+.inlet__msg.digest .inlet__who2 { color: var(--fg-secondary); }
+.inlet__msg.digest .inlet__bubble { border-left: 3px solid var(--fg-secondary); }
+
+/* The record card: rank | name | W-L | mem */
+.inlet__lb { flex: 1; overflow-y: auto; padding: 0 4px; }
+.inlet__lbrow {
+  display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto auto;
+  align-items: baseline; column-gap: 0.7rem; padding: 0.5rem 0.6rem; border-radius: 8px;
+}
+.inlet__lbrow .rk { font-family: var(--font-display); color: var(--ink-2); text-align: center; }
+.inlet__lbrow .nm { font-family: var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlet__lbrow .wl { font-family: var(--font-display); letter-spacing: 0.03em; color: var(--ink); }
+.inlet__lbrow .mm { font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-2); white-space: nowrap; }
+.inlet__lbrow.me { background: color-mix(in srgb, var(--ink) 8%, transparent); border-radius: 8px; }
+.inlet__lbrow.me .rk, .inlet__lbrow.me .nm, .inlet__lbrow.me .wl { font-weight: 700; color: var(--ink); }
+
+/* Empty state inside the chat: explains the product and seeds the demo */
+.inlet__empty { margin: auto; max-width: 30rem; }
+.inlet__emptytext { font-size: 0.9rem; color: var(--fg-secondary); margin-bottom: 0.9rem; }
+.inlet__examples { display: flex; flex-direction: column; gap: 0.5rem; align-items: stretch; max-width: 24rem; }
+.inlet button.inlet__ex { color: var(--fg); background: transparent; border-color: var(--border); font-size: 0.85rem; text-align: left; white-space: normal; padding: 0.4rem 0.65rem; }
+.inlet button.inlet__ex:hover { opacity: 1; border-color: var(--fg-secondary); }
+
+@media (max-width: 768px) {
+  .inlet__app.on { height: clamp(440px, 72svh, 640px); }
+  .ilcard { width: 88%; border-radius: 14px; }
+  .shelfnav { display: none; }
+  .ilcard__body { padding: 0.85rem 0.9rem; }
+  .inlet__composer { flex-wrap: wrap; }
+  .inlet__composer input { flex: 1 1 100%; }
+  .inlet__composer button { flex: 1; }
+}
+
+/* =====================================================================
+   THE RECORD — World Cup 2026 identity (page-scoped to /tryinlet)
+   Flat, editorial, type-led. Light = "matchday programme" (paper + ink);
+   dark = "floodlit" (night + bright ink).
+   ===================================================================== */
+/* Monochrome UI (Linear / Apple / Stripe): the interface is black / white / grey.
+   The World Cup accent is reserved — it lives only in the decorative shapes that
+   fill the empty space behind the shelf, never on the cards or controls.
+   SF Pro on Apple devices, Inter as the cross-platform stand-in. */
+:root {
+  --paper: #ffffff; --card: #ffffff; --elev: #f5f5f7; --ink: #1d1d1f; --ink-2: #6e6e73;
+  --line: #e6e6ea; --line-2: #d2d2d7; --ring: rgba(0, 0, 0, 0.18);
+  --grn: #1a8f4c; --red: #e0352b; --gold: #b8860b; --navy: #44464b; --danger: #e0352b;
+  /* World Cup 26 palette — clean flat colours, decoration only, one per element. */
+  --wc-red: #E10E2B; --wc-green: #11874A; --wc-blue: #1463FF; --wc-sun: #FFC21E;
+  /* Persona poker cards — soft, solid, concrete fills (Walrus green · purple · pink). */
+  --pcg-bg: #d2efe2; --pcg-bd: #3aa57e; --pcp-bg: #e8ddf7; --pcp-bd: #8a6fc4; --pck-bg: #f8d9e8; --pck-bd: #d96aa0;
+  --vibe: 0.5;
+  --accent: #6e6e73; --accent-soft: rgba(110, 110, 115, 0.10);
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --bg: var(--paper); --fg: var(--ink); --fg-secondary: var(--ink-2);
+  --border: var(--line); --code-bg: var(--elev); --link: var(--ink); --link-hover: var(--ink-2);
+}
+:root.dark {
+  --paper: #000000; --card: #1c1c1e; --elev: #161618; --ink: #f5f5f7; --ink-2: #a1a1a6;
+  --line: rgba(255, 255, 255, 0.13); --line-2: rgba(255, 255, 255, 0.22); --ring: rgba(255, 255, 255, 0.30);
+  --grn: #34c759; --red: #ff453a; --gold: #e8c14a; --navy: #98989d; --danger: #ff453a;
+  --wc-red: #ff5a4d; --wc-green: #2fbf6a; --wc-blue: #4d8bff; --wc-sun: #ffd24a;
+  /* persona poker cards keep the SAME soft fills in dark mode (text is forced dark on them) */
+  --vibe: 0.42;
+  --accent: #98989d; --accent-soft: rgba(152, 152, 157, 0.16);
+  --bg: var(--paper); --fg: var(--ink); --fg-secondary: var(--ink-2);
+  --border: var(--line); --code-bg: var(--elev); --link: var(--ink); --link-hover: var(--ink-2);
+}
+
+body { background: var(--paper); color: var(--ink); font-family: var(--font-body); }
+
+/* Strip the site chrome on this page — keep only the theme toggle, floated right.
+   No header rule, no footer: the page is a single seamless surface. */
+.header { border-bottom: none; justify-content: flex-end; }
+.header__name { display: none; }
+.header__nav a { display: none; }
+.header__nav { gap: 0; }
+.footer { display: none; }
+.theme-toggle {
+  display: inline-grid; place-items: center; width: 2.2rem; height: 2.2rem;
+  border-radius: 999px; border: 1px solid var(--line-2); background: var(--card);
+  color: var(--ink); cursor: pointer; font-size: 1rem; line-height: 1;
+  transition: border-color .18s, background .18s, transform .18s;
+}
+.theme-toggle:hover { border-color: var(--ink-2); transform: translateY(-1px); }
+.footer { border-top: 1px solid var(--line); }
+
+/* Masthead: big condensed wordmark over a tricolour flag rule */
+.tryhead { align-items: center; padding-bottom: 0.2rem; margin-bottom: 0.7rem; }
+.tryhead h1 {
+  font-family: var(--font-display); font-weight: 700;
+  font-size: clamp(3rem, 7vw, 5.2rem); line-height: 1;
+  letter-spacing: -0.03em; text-transform: none; color: var(--ink);
+}
+/* Elegant identity pill: a coloured monogram, the name, and a soft Switch chip. */
+.tryhead__who {
+  align-self: center; display: inline-flex; align-items: center; gap: 0.5rem;
+  font-family: var(--font-body); background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px;
+  padding: 0.26rem 0.3rem 0.26rem 0.32rem; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.who__avatar {
+  width: 1.6rem; height: 1.6rem; border-radius: 6px; flex: none;
+  display: grid; place-items: center; background: var(--ink); color: var(--paper);
+  font-weight: 600; font-size: 0.8rem; text-transform: uppercase; line-height: 1;
+}
+.who__name { font-size: 0.92rem; font-weight: 550; color: var(--ink); letter-spacing: -0.01em; padding-left: 0.1rem; }
+.who__switch {
+  font: inherit; font-size: 0.82rem; font-weight: 500; color: var(--ink-2);
+  background: color-mix(in srgb, var(--ink) 6%, transparent); border: none;
+  border-radius: 6px; padding: 0.3rem 0.66rem; cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.who__switch:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }
+.tryhead__sub {
+  font-family: var(--font-body); font-size: 1.05rem; line-height: 1.5; color: var(--ink-2);
+  letter-spacing: -0.01em; max-width: 44rem;
+}
+.tryhead__sub a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-2); }
+.tryhead__sub a:hover { text-decoration-color: var(--ink); }
+
+/* Fixture ticker: an ink bar with the real matches to call */
+.inlet__today {
+  font-family: var(--font-body); letter-spacing: -0.01em;
+  font-size: 0.85rem; color: var(--ink-2); background: var(--elev);
+  padding: 0.6rem 0.95rem; border-radius: 10px; margin: 0 0 1.2rem;
+  border: 1px solid var(--line);
+}
+.inlet__today b { color: var(--ink); font-weight: 600; }
+
+/* Connect + inputs */
+/* Entry screen: two equal cards side by side — wallet (left) and name (right). */
+.inlet__connect { background: none; border: none; padding: 0; box-shadow: none; }
+.connect2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: stretch; }
+.connect2__card { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.3rem 1.25rem; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.06); }
+.connect2__title { display: flex; align-items: center; gap: 0.5rem; font-family: var(--font-display); font-weight: 600; font-size: 1.02rem; letter-spacing: -0.01em; color: var(--ink); }
+.connect2__sub { font-size: 0.82rem; line-height: 1.45; color: var(--ink-2); margin: 0.45rem 0 1rem; flex: 1; }
+.inlet button.wallet-btn { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 0.55rem; font-weight: 590; }
+.wallet-btn__dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: #4da2ff; box-shadow: 0 0 0 3px color-mix(in srgb, #4da2ff 28%, transparent); flex: none; }
+.conn-badge { margin-top: 1.05rem; font-size: 0.74rem; color: var(--ink-2); letter-spacing: -0.01em; text-align: center; }
+.conn-badge b { color: var(--ink); font-weight: 600; }
+@media (max-width: 620px) { .connect2 { grid-template-columns: 1fr; } }
+
+/* Sui wallet picker modal */
+.wpick { position: fixed; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
+  background: color-mix(in srgb, var(--paper) 55%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+.wpick[hidden] { display: none; }
+.wpick__panel { width: min(380px, 94%); background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.32); overflow: hidden; }
+.wpick__head { display: flex; align-items: center; justify-content: space-between; padding: 0.95rem 1.1rem; border-bottom: 1px solid var(--line); }
+.wpick__title { font-family: var(--font-display); font-weight: 600; }
+.inlet .wpick__close { background: none; border: none; color: var(--ink-2); font-size: 1.35rem; line-height: 1; cursor: pointer; padding: 0; width: auto; }
+.inlet .wpick__close:hover { color: var(--ink); background: none; }
+.wpick__list { padding: 0.6rem; display: flex; flex-direction: column; gap: 0.35rem; max-height: 60vh; overflow-y: auto; }
+.inlet button.wpick__w { display: flex; align-items: center; gap: 0.7rem; width: 100%; text-align: left; justify-content: flex-start;
+  padding: 0.6rem 0.7rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); font: inherit; font-weight: 550; }
+.inlet button.wpick__w:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); border-color: var(--line-2); color: var(--ink); opacity: 1; }
+.wpick__w img { width: 1.7rem; height: 1.7rem; border-radius: 6px; flex: none; }
+.wpick__foot { padding: 0.7rem 1.1rem; font-size: 0.72rem; color: var(--ink-2); border-top: 1px solid var(--line); }
+.wpick__empty { padding: 1.3rem 1.1rem; font-size: 0.85rem; color: var(--ink-2); text-align: center; line-height: 1.55; }
+.wpick__empty a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.inlet__label { font-family: var(--font-body); }
+.inlet input[type="text"] {
+  font-family: var(--font-body); border: 1px solid var(--line-2); border-radius: 9px;
+  padding: 0.55rem 0.85rem; background: var(--elev); color: var(--ink);
+}
+.inlet input[type="text"]:focus { outline: none; border-color: var(--ink-2); box-shadow: 0 0 0 3px var(--ring); }
+
+/* Buttons: neutral near-black slab + ghost, sentence case, restrained radius */
+.inlet button {
+  font-family: var(--font-body); text-transform: none; letter-spacing: -0.01em;
+  font-weight: 590; border-radius: 7px; padding: 0.5rem 1rem;
+  background: var(--ink); color: var(--paper); border: 1px solid var(--ink);
+  transition: opacity .16s ease, background .16s ease, border-color .16s ease;
+}
+.inlet button:hover { opacity: 0.85; background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.inlet button.ghost { background: transparent; color: var(--ink); border-color: var(--line-2); }
+.inlet button.ghost:hover { opacity: 1; background: color-mix(in srgb, var(--ink) 5%, transparent); border-color: var(--line-2); color: var(--ink); }
+
+/* Sub-buttons (rows, dots, arrows, back links) must NOT inherit the slab fill,
+   border, radius or padding. Prefixed with .inlet so every property outranks the
+   bare `.inlet button` selector and resets it completely. */
+.inlet .scout__country {
+  background: transparent; color: var(--ink); border: none;
+  border-radius: 8px; padding: 0.5rem 0.7rem;
+}
+/* Soft, friendly back link (matches .persona__back) — full override incl. :hover so the
+   .inlet button slab never paints a box on hover. */
+.inlet .scout__tcback { background: transparent; color: var(--ink-2); border: none; border-radius: 0; padding: 0;
+  font-family: var(--font-body); font-size: 0.82rem; font-weight: 500; text-transform: none; letter-spacing: 0; }
+.inlet .scout__tcback:hover { background: transparent; border-color: transparent; color: var(--ink); opacity: 1; }
+.inlet .scout__ghd .ask { padding: 0.15rem 0.55rem; }
+.inlet .shelfnav {
+  background: var(--card); color: var(--ink); border: 1px solid var(--line-2);
+  border-radius: 50%; padding: 0; width: 2.6rem; height: 2.6rem;
+}
+.inlet .shelfdot {
+  background: var(--line-2); border: none; border-radius: 50%;
+  padding: 0; width: 7px; height: 7px;
+}
+.inlet .shelfdot.on { background: var(--ink-2); }
+
+/* Bubbles as filed slips (square, hairline) and editorial replies (serif) */
+.inlet__bubble { font-family: var(--font-body); border-radius: 14px; padding: 0.6rem 0.9rem; letter-spacing: -0.01em; }
+.inlet__msgs { gap: 0.55rem; }
+.inlet__msg.user .inlet__bubble {
+  background: var(--ink); color: var(--paper);
+  border: none; border-bottom-right-radius: 4px;
+}
+.inlet__msg.agent .inlet__bubble {
+  background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink);
+  border: none; border-radius: 14px; border-bottom-left-radius: 4px;
+}
+/* Pundit / digest messages keep the bubble but drop the coloured/grey edge lines —
+   the speaker is conveyed by the label colour instead. */
+.inlet__msg.believer .inlet__bubble,
+.inlet__msg.hater .inlet__bubble,
+.inlet__msg.digest .inlet__bubble { border-left: none; border-radius: 14px; border-bottom-left-radius: 4px; }
+.inlet__who2 { font-family: var(--font-body); font-weight: 600; letter-spacing: -0.01em; }
+
+/* Walrus receipt line under each filed slip */
+.inlet__saved { font-family: var(--font-mono); margin-top: 0.3rem; }
+a.inlet__blob { color: var(--navy); }
+a.inlet__blob:hover { color: var(--ink); border-bottom-color: var(--navy); }
+
+.inlet__composer { border-top: 1px solid var(--line); }
+.inlet__doshead, .inlet__balabel { font-family: var(--font-display); letter-spacing: 0.05em; }
+.inlet__dossier, .inlet__batext, .inlet__railcap, .inlet__emptytext { font-family: var(--font-body); }
+
+/* Settlement chips -> rubber stamps */
+.inlet__chip {
+  font-family: var(--font-display); border-radius: 3px; padding: 0.05rem 0.4rem;
+  letter-spacing: 0.08em; transform: rotate(-3deg);
+}
+.inlet__chip.hit { color: var(--grn); border: 2px solid var(--grn); }
+.inlet__chip.miss { color: var(--red); border: 2px solid var(--red); }
+.inlet__chip.panel { color: var(--ink-2); border: 2px solid var(--line-2); transform: none; }
+@keyframes il-stamp {
+  0% { opacity: 0; transform: scale(2.6) rotate(9deg); }
+  55% { opacity: 1; transform: scale(0.88) rotate(-6deg); }
+  100% { transform: scale(1) rotate(-3deg); }
+}
+.inlet__chip.stamp-in { animation: il-stamp 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+
+.inlet__lbrow .rk { font-family: var(--font-display); }
+.inlet__record { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* Example chips read as sentences, not labels */
+.inlet button.inlet__ex {
+  font-family: var(--font-body); text-transform: none; letter-spacing: 0;
+  background: transparent; color: var(--ink); border: 1px solid var(--line-2); font-weight: 400;
+}
+.inlet button.inlet__ex:hover { background: transparent; border-color: var(--gold); color: var(--ink); }
+
+/* =====================================================================
+   GROUP CARDS — full-width group tables with flags, inside the shelf card
+   ===================================================================== */
+.groupscroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.7rem; padding-right: 4px; }
+.groupscroll .scout__gcard { height: auto; flex: none; }
+.groupscroll .scout__country { flex: none; padding: 0.5rem 0.85rem; }
+.scout__soon { font-family: var(--font-body); color: var(--ink-2); text-align: center; margin: auto; }
+
+.scout__gcard { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); }
+.scout__ghd {
+  flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0.6rem 0.9rem;
+  background: var(--elev); color: var(--ink); border-bottom: 1px solid var(--line);
+  font-family: var(--font-display); letter-spacing: -0.01em; font-weight: 600; font-size: 1rem;
+}
+.scout__ghd .ask { font-family: var(--font-body); font-size: 0.72rem; letter-spacing: -0.01em; font-weight: 500; color: var(--ink-2); background: transparent; border: 1px solid var(--line-2); border-radius: 7px; padding: 0.15rem 0.55rem; cursor: pointer; transition: background .15s, color .15s; }
+.scout__ghd .ask:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
+.scout__glist { flex: 1; display: flex; flex-direction: column; gap: 2px; min-height: 0; padding: 4px; }
+.scout__country {
+  display: flex; align-items: center; gap: 0.7rem; width: 100%; text-align: left; font: inherit; color: var(--ink);
+  padding: 0.5rem 0.7rem; border: none; background: transparent; cursor: pointer; border-radius: 8px; transition: background .15s;
+}
+.scout__country:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.scout__rank { font-family: var(--font-display); font-size: 1rem; color: var(--ink-2); width: 1.1rem; text-align: center; flex: none; }
+.scout__country .fi { width: 2rem; height: 1.5rem; border-radius: 2px; box-shadow: 0 0 0 1px var(--line-2); flex: none; }
+.scout__noflag { width: 2rem; height: 1.5rem; border-radius: 2px; background: var(--line); flex: none; }
+.scout__cname { font-family: var(--font-body); font-size: 1.02rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scout__cpts { font-family: var(--font-display); font-size: 0.82rem; letter-spacing: 0.03em; color: var(--ink-2); flex: none; }
+.scout__cchev { font-family: var(--font-display); color: var(--gold); opacity: 0; transition: opacity .15s; flex: none; }
+.scout__country:hover .scout__cchev { opacity: 1; }
+
+/* Team detail: slides over the group list inside the card */
+.scout__teamcard { position: absolute; inset: 0; background: var(--card); padding: 1.1rem 1.25rem; overflow-y: auto; animation: teamUp .28s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes teamUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+.scout__tcback { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.74rem; color: var(--ink-2); background: none; border: none; cursor: pointer; padding: 0; margin-bottom: 0.8rem; }
+.scout__tcback:hover { color: var(--ink); }
+.scout__tctop { display: flex; align-items: center; gap: 0.8rem; margin-bottom: 0.9rem; }
+.scout__tctop .fi { width: 3rem; height: 2.25rem; border-radius: 3px; box-shadow: 0 0 0 1px var(--line-2); flex: none; }
+.scout__tcname { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; font-size: 1.5rem; line-height: 1; }
+.scout__tcsub { font-family: var(--font-body); font-size: 0.82rem; color: var(--ink-2); margin-top: 0.2rem; }
+.scout__stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.6rem; margin-bottom: 1rem; }
+.scout__stat { border: 1px solid var(--line); border-radius: 5px; padding: 0.5rem; text-align: center; }
+.scout__statn { font-family: var(--font-display); font-size: 1.4rem; line-height: 1; }
+.scout__statl { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.62rem; color: var(--ink-2); margin-top: 0.25rem; }
+.scout__tclabel { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.72rem; color: var(--ink-2); margin: 0.7rem 0 0.4rem; }
+.scout__match { font-family: var(--font-body); font-size: 0.86rem; padding: 0.3rem 0; border-bottom: 1px solid var(--line); display: flex; gap: 0.5rem; }
+.scout__match:last-child { border-bottom: none; }
+.scout__rchip { font-family: var(--font-display); font-weight: 700; width: 1.2rem; text-align: center; flex: none; }
+.scout__rchip.W { color: var(--grn); }
+.scout__rchip.D { color: var(--ink-2); }
+.scout__rchip.L { color: var(--red); }
+.scout__tcask { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
+
+@media (max-width: 760px) {
+  .scout__stats { grid-template-columns: repeat(2, 1fr); }
+}
+
+/* =====================================================================
+   THE ARC — calibration curve + day-one-vs-now memory moment (new card)
+   ===================================================================== */
+.arc-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.arc-chartwrap { background: color-mix(in srgb, var(--ink) 4%, transparent); border: 1px solid var(--line); border-radius: 12px; padding: 0.8rem 0.9rem 0.6rem; }
+.arc-chart { width: 100%; height: auto; display: block; }
+.arc-chart .axis { stroke: var(--line); stroke-width: 1; }
+.arc-chart .lbl { fill: var(--ink-2); font-family: var(--font-mono); font-size: 9px; }
+.arc-chart .arc-area { stroke: none; }
+.arc-chart .arc-line { fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.arc-chart .arc-dot { stroke: var(--card); stroke-width: 1.6; }
+.arc-chart .arc-dot.hit { fill: var(--grn); }
+.arc-chart .arc-dot.miss { fill: var(--red); }
+.arc-chart .arc-dot.last { stroke-width: 2; }
+.arc-chart .arc-val { fill: var(--ink); font-family: var(--font-display); font-weight: 700; font-size: 12px; }
+.arc-legend { display: flex; flex-wrap: wrap; gap: 0.9rem; margin-top: 0.5rem; font-size: 0.72rem; color: var(--ink-2); }
+.arc-legend span { display: inline-flex; align-items: center; gap: 0.3rem; }
+.arc-legend i { width: 0.55rem; height: 0.55rem; border-radius: 50%; display: inline-block; }
+.arc-legend i.hit { background: var(--grn); }
+.arc-legend i.miss { background: var(--red); }
+.arc-legend i.ver { border-radius: 1px; width: 2px; height: 0.7rem; background: var(--ink-2); }
+.arc-moment { margin-top: 1.1rem; }
+.arc-momenthead { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.72rem; color: var(--ink-2); margin-bottom: 0.5rem; }
+.arc-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
+.arc-col { border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem 0.8rem; }
+.arc-col.now { border-color: var(--line-2); }
+.arc-collabel { font-family: var(--font-display); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-2); margin-bottom: 0.35rem; }
+.arc-coltext { font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; }
+.arc-colmeta { margin-top: 0.4rem; font-size: 0.68rem; color: var(--ink-2); }
+.arc-built { margin-top: 0.9rem; }
+.arc-builtlabel { font-size: 0.72rem; color: var(--ink-2); margin-bottom: 0.35rem; }
+.arc-mem { font-size: 0.8rem; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
+.arc-mem:last-child { border-bottom: none; }
+.arc-memdate { font-family: var(--font-mono); font-size: 0.68rem; color: var(--ink-2); margin-right: 0.4rem; }
+@media (max-width: 560px) { .arc-cols { grid-template-columns: 1fr; } }
+
+/* Persona tab now scrolls: the mascot/reveal sits on top (first screen), the Arc below. */
+.persona-scroll { display: block; overflow-y: auto; }
+.persona-scroll .persona { min-height: 100%; flex: none; }
+.arc-scroll { overflow: visible; }
+.persona-arc { margin-top: 1.2rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
+.persona-arc__head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.7rem; }
+.persona-arc__title { font-family: var(--font-display); font-weight: 600; font-size: 0.95rem; letter-spacing: -0.01em; color: var(--ink); }
+.persona-arc__toggle { display: inline-block; margin-bottom: 0.9rem; }
+#il-arc:not([hidden]) { display: block; }
+
+/* =====================================================================
+   MEMORY CARD FLIP — the Memory tab flips to reveal the Memories Map on
+   its back. The flip lives INSIDE the card body so it never fights the
+   coverflow transform applied to the .ilcard itself.
+   ===================================================================== */
+.ilcard__tools { display: inline-flex; align-items: center; gap: 0.5rem; }
+/* The whole Memory card flips (header included) so the globe gets the full area. */
+.memflip { position: absolute; inset: 0; perspective: 1700px; }
+.memflip__inner { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .6s cubic-bezier(.32, .72, 0, 1); }
+.memflip.flipped .memflip__inner { transform: rotateY(180deg); }
+.memflip__face { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; overflow: hidden; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.memflip__back { transform: rotateY(180deg); }
+.mmapbody { padding: 0.7rem 0.85rem 0.85rem; }
+
+/* ===== MEMORIES MAP — a force-directed, glowing canvas graph of memories ===== */
+.mmap-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mmap-stage { position: relative; flex: 1; min-height: 0; border-radius: 14px; overflow: hidden; background: #0b0e14; touch-action: none; }
+.mmap-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.mmap-hint { position: absolute; left: 10px; bottom: 8px; font-size: 0.66rem; color: rgba(255, 255, 255, 0.42); pointer-events: none; font-family: var(--font-mono); }
+.mmap-foot { margin-top: 0.6rem; min-height: 1.3rem; font-size: 0.85rem; display: flex; gap: 0.55rem; align-items: baseline; flex-wrap: wrap; }
+.mmap-foottitle { font-weight: 600; color: var(--ink); }
+.mmap-footblob { font-family: var(--font-mono); font-size: 0.8rem; }
+.mmap-legend { display: flex; gap: 0.85rem; flex-wrap: wrap; margin-top: 0.45rem; font-size: 0.68rem; color: var(--ink-2); }
+.mmap-legend span { display: inline-flex; align-items: center; }
+.mmap-legend i { width: 0.55rem; height: 0.55rem; border-radius: 50%; display: inline-block; margin-right: 0.3rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .memflip__inner { transition: none; }
+  .inlet__chip.stamp-in { animation: none; }
+  .scout__teamcard { animation: none; }
+  .ilcard { transition: none; }
+  .shelfdot { transition: none; }
+  .inlet__msg, .inlet__bubble > .il-reveal, .inlet__bubble.il-reveal { animation: none; }
+  .inlet__spin { animation: none; }
+}

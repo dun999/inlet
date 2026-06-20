@@ -32,6 +32,9 @@ import { settleAll, computeRecord } from './settle.mjs';
 import { selfPredictDue, SELF_NS } from './pundit-self.mjs';
 import { startTelegram } from './telegram.mjs';
 import { tierEnabled, tierRecall, tierWrite } from './memtier.mjs';
+import { spotlight, getSharing, setSharing, buildSpotlightContext } from './spotlight.mjs';
+import { createWriteQueue } from './writequeue.mjs';
+import { mint as mintAgentKey, nsForToken } from './agentkeys.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -69,6 +72,22 @@ function appendLog(ns, entry) {
   log[ns] = log[ns].slice(0, 500);
   fs.writeFileSync(LOG_FILE, JSON.stringify(log));
 }
+
+// Serialized durable-write queue for the agent-to-agent API. A landed write mirrors into the
+// same display log as every other path, so /memories, recall-freshness and settlement all see
+// externally-saved memories identically to ones made in chat.
+const writeQueue = createWriteQueue({
+  memwal,
+  onLanded: ({ ns, item, result, meta, pending }) =>
+    appendLog(ns, {
+      text: item.text,
+      blob_id: result?.blob_id || null,
+      id: result?.id || null,
+      at: item.at,
+      source: meta?.source || 'agent-api',
+      pending: Boolean(pending),
+    }),
+});
 
 // Last time each user was seen, so the away-digest knows what is "new to them".
 let lastSeen = {};
@@ -316,6 +335,18 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   const resultsBlock = [...lines].join('\n');
 
   const record = computeRecord(log[ns]);
+
+  // Cross-user "shared memory": if the user asks who's hottest or what another predictor is
+  // calling, hand the model a public-intel block (private users' individual calls are withheld).
+  const spot = buildSpotlightContext(message, {
+    log,
+    isPlayer: isPlayerNs,
+    computeRecord,
+    selfNs: SELF_NS,
+    upcomingTeams: upcomingTeamSet(),
+    minSettled: SPOTLIGHT_MIN_SETTLED,
+  });
+
   const messages = [
     {
       role: 'system',
@@ -326,6 +357,7 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
         todayBlock: fixturesBlock(),
         record,
         history,
+        spotlightBlock: spot.block,
       }),
     },
     ...history.slice(-12),
@@ -388,6 +420,7 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   return {
     reply,
     memories_used: used.map((r) => ({ text: r.text, blob_id: r.blob_id, distance: r.distance })),
+    spotlight_used: spot.used,
     stored: null,
     store_pending: Boolean(toStore) || fallbackQueued,
     // Exact timestamp the background write will carry in the mirror, so the UI can link
@@ -724,10 +757,16 @@ app.post('/api/digest', rateLimit, async (req, res) => {
 const TEST_NS = /^(deploytest|paneltest|ablation|research|demo|diag|verify|quality-test|settletest|judgetest|ratelimit|probe|finetune-tester|meme-tester|test)/;
 // Specific namespaces kept off the public record: the agent's own picks and a few retired test accounts.
 const LEADERBOARD_HIDE = new Set([SELF_NS, 'dewi-160209', 'arman-155757', 'casual-tester-001']);
+// A real, public-facing user namespace: not the shared results feed, a dossier mirror, a test
+// account, or a hidden one. Shared by the leaderboard and the cross-user spotlight so both agree
+// on who counts as a player.
+function isPlayerNs(ns) {
+  return !(ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || TEST_NS.test(ns) || LEADERBOARD_HIDE.has(ns));
+}
 function leaderboardRows() {
   const rows = [];
   for (const ns of Object.keys(log)) {
-    if (ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || TEST_NS.test(ns) || LEADERBOARD_HIDE.has(ns)) continue;
+    if (!isPlayerNs(ns)) continue;
     const entries = log[ns] || [];
     if (!entries.length) continue;
     const record = computeRecord(entries);
@@ -750,6 +789,186 @@ function leaderboardRows() {
 }
 app.get('/api/leaderboard', (_req, res) => res.json({ rows: leaderboardRows() }));
 app.post('/api/leaderboard', (_req, res) => res.json({ rows: leaderboardRows() }));
+
+// Teams in matches that have NOT finished — used to narrow another user's "open calls"
+// to predictions about fixtures still to come.
+function upcomingTeamSet() {
+  const set = new Set();
+  for (const m of loadFixtures().matches) {
+    if (m.finished) continue;
+    set.add(String(m.home).toLowerCase());
+    set.add(String(m.away).toLowerCase());
+  }
+  return set;
+}
+const SPOTLIGHT_MIN_SETTLED = Number(process.env.SPOTLIGHT_MIN_SETTLED || 3);
+
+// Cross-user "shared memory": top predictors by settled win rate, plus each one's open calls
+// when they have opted into sharing (private users contribute a hidden count, never the calls).
+function spotlightPayload() {
+  return spotlight(log, {
+    isPlayer: isPlayerNs,
+    computeRecord,
+    minSettled: SPOTLIGHT_MIN_SETTLED,
+    limit: 10,
+    upcomingTeams: upcomingTeamSet(),
+  });
+}
+app.get('/api/spotlight', (_req, res) => res.json(spotlightPayload()));
+app.post('/api/spotlight', (_req, res) => res.json(spotlightPayload()));
+
+// Per-user sharing toggle. Private by default: a user must opt in before others can inspect
+// their individual calls. POST with no `share` reads the current state; with a boolean, sets it.
+app.post('/api/sharing', (req, res) => {
+  const { handle, share } = req.body || {};
+  if (!handle) return res.status(400).json({ error: 'handle is required' });
+  const ns = nsFor(handle);
+  if (typeof share === 'boolean') return res.json(setSharing(ns, share));
+  res.json(getSharing(ns));
+});
+
+// ---------------------------------------------------------------------------
+// Portable memory: the agent-to-agent surface. Another agent (e.g. Hermes) mints a token for
+// a user's namespace, then saves and recalls that user's WC-2026 memories through these routes
+// — so memory written in inlet is readable from a different agent, in a different app, later.
+// Writes are batched and drained through the serialized queue; recall is token-scoped and reads
+// the same Walrus namespace the web agent uses.
+// ---------------------------------------------------------------------------
+const AGENT_BATCH_MAX = Number(process.env.AGENT_BATCH_MAX || 25);
+
+// Topic gate: external agents may only persist memories that are actually about the World Cup,
+// so inlet's namespace doesn't fill with unrelated conversation. Cheap heuristic — a WC keyword
+// or a real tournament team name. Tightenable later with an LLM classifier.
+let _allTeams = null;
+let _allTeamsAt = 0;
+function allTeamSet() {
+  if (_allTeams && Date.now() - _allTeamsAt < 60_000) return _allTeams;
+  const set = new Set();
+  for (const m of loadFixtures().matches) {
+    set.add(String(m.home).toLowerCase());
+    set.add(String(m.away).toLowerCase());
+  }
+  _allTeams = set;
+  _allTeamsAt = Date.now();
+  return set;
+}
+const WC_KEYWORDS = /\b(world cup|wc\s?20?26|group [a-l]\b|knockout|round of 16|quarter\s?final|semi\s?final|\bfinal\b|kick\s?off|matchday|qualif|predict|prediction|scoreline?|\bgoals?\b|\bwins?\b|\bbeat\b|\bdraw\b|\bvs\b|advance|group stage|top scorer)\b/i;
+function isWorldCupTopic(text) {
+  const t = String(text || '').toLowerCase();
+  if (t.trim().length < 3) return false;
+  if (WC_KEYWORDS.test(t)) return true;
+  for (const team of allTeamSet()) if (team && t.includes(team)) return true;
+  return false;
+}
+
+// Resolve the namespace a bearer token authorizes; 401 otherwise.
+function agentAuth(req, res, next) {
+  const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const ns = nsForToken(token);
+  if (!ns) return res.status(401).json({ error: 'invalid or missing bearer token — mint one at /api/keys/mint' });
+  req.agentNs = ns;
+  next();
+}
+
+// Mint (or rotate) a namespace's token. TOFU: first mint claims the namespace; a later mint
+// must present the current token. The plaintext token is returned ONCE — store it in your agent.
+app.post('/api/keys/mint', rateLimit, (req, res) => {
+  const { handle, token } = req.body || {};
+  if (!handle) return res.status(400).json({ error: 'handle is required' });
+  const ns = nsFor(handle);
+  if (ns === SELF_NS) return res.status(400).json({ error: 'that name belongs to the agent itself' });
+  const out = mintAgentKey(ns, token);
+  if (out.error) return res.status(out.code || 400).json({ error: out.error });
+  res.json({
+    namespace: out.namespace,
+    token: out.token,
+    rotated: out.rotated,
+    note: 'Store this token now — it is shown only once. Use it as `Authorization: Bearer <token>` on /api/agent/*.',
+  });
+});
+
+// Batch-save memories into the authorized namespace. Off-topic lines are rejected (not stored);
+// accepted lines hit the hot tier immediately (instant recall) and queue for the durable Walrus
+// write. Returns a job id to poll — durable mainnet writes are slow and run one at a time.
+app.post('/api/agent/remember', agentAuth, (req, res) => {
+  const ns = req.agentNs;
+  let { memories } = req.body || {};
+  if (typeof memories === 'string') memories = [memories];
+  if (!Array.isArray(memories) || !memories.length) {
+    return res.status(400).json({ error: 'memories must be a non-empty array of strings (or a single string)' });
+  }
+  if (memories.length > AGENT_BATCH_MAX) {
+    return res.status(400).json({ error: `batch too large: ${memories.length} > ${AGENT_BATCH_MAX}. Split it into smaller batches.` });
+  }
+  const accepted = [];
+  const rejected = [];
+  for (const raw of memories) {
+    const text = String(raw || '').trim().slice(0, 2000);
+    if (!text) { rejected.push({ text: raw, reason: 'empty' }); continue; }
+    if (!isWorldCupTopic(text)) { rejected.push({ text, reason: 'not about the World Cup — only WC 2026 memories are stored' }); continue; }
+    accepted.push(text);
+  }
+  let jobId = null;
+  if (accepted.length) {
+    const at = new Date().toISOString();
+    // Hot tier now → recallable on the next turn even before the durable write lands.
+    if (tierEnabled()) for (const t of accepted) tierWrite(ns, t, { at, source: 'agent-api' }).catch(() => {});
+    jobId = writeQueue.enqueue(ns, accepted, { source: 'agent-api', at });
+  }
+  res.status(accepted.length ? 202 : 422).json({
+    namespace: ns,
+    accepted: accepted.length,
+    rejected,
+    job_id: jobId,
+    poll: jobId ? `/api/agent/job/${jobId}` : null,
+    queue_depth: writeQueue.pendingDepth(),
+  });
+});
+
+// Poll a batch's durable-write progress (per-item blob ids as they land). Token-scoped: a token
+// can only read jobs for its own namespace.
+app.get('/api/agent/job/:id', agentAuth, (req, res) => {
+  const job = writeQueue.getJob(req.params.id);
+  if (!job || job.namespace !== req.agentNs) return res.status(404).json({ error: 'no such job for this namespace' });
+  res.json(job);
+});
+
+// Recall the authorized user's WC-2026 memories from Walrus. This is the "Hermes recalls your
+// inlet memories" path — same namespace, same semantic recall the web agent uses.
+app.post('/api/agent/recall', agentAuth, rateLimit, async (req, res) => {
+  const totalStart = performance.now();
+  try {
+    const ns = req.agentNs;
+    const { query, limit } = req.body || {};
+    if (!query) return res.status(400).json({ error: 'query is required' });
+    const lim = Math.min(Math.max(Number(limit) || 8, 1), 20);
+    const r = await memwal.recall({ query, namespace: ns, limit: lim });
+    let results = (r?.results || []).map((x) => ({ text: x.text, blob_id: x.blob_id || null, distance: x.distance }));
+    const have = new Set(results.map((x) => x.text));
+    // Hot tier: a memory saved through /api/agent/remember lands in Postgres immediately (via
+    // tierWrite) but Walrus indexes it ~72s later, so semantic recall alone misses a just-saved
+    // call. Merge the hot tier in — same instant-recall guarantee the web chat path relies on —
+    // so "save then recall" works for external agents too.
+    if (tierEnabled()) {
+      try {
+        const hot = await tierRecall(ns, query, lim);
+        for (const h of hot) {
+          if (h.text && !have.has(h.text)) { results.push({ text: h.text, blob_id: null, distance: h.distance, tier: 'hot' }); have.add(h.text); }
+        }
+      } catch (e) { /* hot tier is best-effort; Walrus results still stand */ }
+    }
+    // Availability patch: also surface very-recent display-mirror writes (durable writes that
+    // have landed but the relayer has not finished indexing).
+    const fresh = (log[ns] || [])
+      .filter((e) => e.at && Date.now() - Date.parse(e.at) < 3 * 60_000 && !have.has(e.text))
+      .slice(0, 3)
+      .map((e) => ({ text: e.text, blob_id: e.blob_id || null, distance: 0, fresh: true }));
+    results = [...fresh, ...results];
+    res.json({ namespace: ns, results, total: results.length, latency: { total_ms: msSince(totalStart) } });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
 
 app.get('/api/today', (_req, res) => res.json({ today: mapToday() }));
 app.post('/api/today', (_req, res) => res.json({ today: mapToday() }));

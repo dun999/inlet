@@ -1,0 +1,31 @@
+<section class="ilcard" id="il-card-prof" data-card="prof" aria-label="How Inlet sees you">
+  <header class="ilcard__head"><span class="ilcard__title">How Inlet sees you</span></header>
+  <div class="ilcard__body persona-scroll">
+    <div class="persona" id="il-persona">
+      <div class="persona__hero">
+        <div class="persona__cloud" id="il-persona-cloud">Pull up a chair. Let's review your "predictions."</div>
+        <div class="persona__mascot">
+          <img id="il-mascot" src="/inlet-mascot.png" alt="Inlet, the World Cup 26 walrus" onerror="this.closest('.persona__mascot').classList.add('noimg')" />
+        </div>
+      </div>
+      <button class="persona__reveal" id="il-persona-go">See how Inlet really sees you →</button>
+
+      <div class="persona__report" id="il-persona-report">
+        <div class="persona__rephead">
+          <button class="persona__back" id="il-persona-back" type="button">‹ Back</button>
+        </div>
+        <div class="persona__sheetbody">
+          <div class="persona__cards" id="il-persona-cards"></div>
+        </div>
+      </div>
+    </div>
+
+    <section class="persona-arc" id="il-persona-arc" hidden>
+      <div class="persona-arc__head">
+        <span class="persona-arc__title">Proof it changed — Inlet on day one vs now</span>
+      </div>
+      <button class="linkbtn persona-arc__toggle" id="il-arc-toggle" aria-expanded="false">Show day one vs now →</button>
+      <div class="arc-scroll" id="il-arc" hidden></div>
+    </section>
+  </div>
+</section>

@@ -261,13 +261,16 @@ import Base from '../../layouts/Base.astro';
     }
     .whatsnew-btn:hover { color: var(--fg); }
 
-    /* Small changelog dialog */
+    /* Small changelog dialog. Layout lives on [open] so the native
+       dialog:not([open]){display:none} keeps it hidden until shown — otherwise an
+       unconditional display:flex forces it visible on load and after close(). */
     .whatsnew {
       max-width: 30rem; width: calc(100% - 2rem); margin: auto;
-      max-height: 78vh; display: flex; flex-direction: column;
+      max-height: 78vh;
       border: 1px solid var(--border); border-radius: 8px;
       background: var(--bg); color: var(--fg); padding: 1rem 1.25rem;
     }
+    .whatsnew[open] { display: flex; flex-direction: column; }
     .whatsnew::backdrop { background: rgba(0, 0, 0, 0.5); }
     .whatsnew__head { flex: none; display: flex; justify-content: space-between; align-items: center; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
     .whatsnew__body { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -0.4rem; padding: 0.5rem 0.4rem 0; }

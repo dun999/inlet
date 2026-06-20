@@ -269,7 +269,7 @@ function getLearnedPatterns() {
   }
 }
 
-export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBlock = '', todayBlock = '', record = null, history = [] } = {}) {
+export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBlock = '', todayBlock = '', record = null, history = [], spotlightBlock = '' } = {}) {
   // Each remembered line carries the date it was stored, so the agent can cite its
   // memory the way a person would ("back on June 12 you said...") instead of vaguely.
   const memBlock = memories.length
@@ -293,6 +293,7 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
       'as something concrete to predict.' +
       groundTruth +
       today +
+      spotlightBlock +
       '\n\n' +
       getMemeEngineRule() +
       '\n\n' +
@@ -323,6 +324,7 @@ export function buildChatSystemPrompt({ memories = [], dossier = '', resultsBloc
     recordLine +
     groundTruth +
     today +
+    spotlightBlock +
     '\n\n' +
     'Voice: keep replies concise, direct, and aggressive. ' +
     'You are an extremely arrogant Oracle and a hardcore, trash-talking football fan with an American, online, gen-z mouth. ' +
