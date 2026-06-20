@@ -11,10 +11,26 @@ Live at [firdanrifaldi.com/work/inlet](https://firdanrifaldi.com/work/inlet).
 ## Repository layout
 
 - [`memwal-agent/`](memwal-agent/README.md) is the agent itself: the Node service,
-  web UI, Telegram surface, CLI, background settler and self pundit, plus the research
+  Telegram surface, CLI, background settler and self pundit, plus the research
   runners and their raw data. Start with its README; it covers the architecture, the
   memory layout, and setup.
+- [`memwal-agent/web/`](memwal-agent/web/README.md) is the web interface (Astro): the
+  interactive demo and the writeup. The agent serves static files from
+  `memwal-agent/public/`, so building the web UI there is all the deploy needs.
 - The Rust code at the repo root is the optional hot memory tier described below.
+
+## Run the product
+
+```sh
+# 1) the agent (API on :18080)
+cd memwal-agent && npm install && cp .env.example .env   # fill in MemWal + LLM keys
+node server.mjs
+
+# 2) the web interface
+cd memwal-agent/web && npm install && npm run dev         # http://localhost:4321
+```
+On `localhost` the web UI runs a scripted preview, so you can see it without any keys.
+The optional Rust hot tier is described below.
 - Research write-ups are published at
   [firdanrifaldi.com/research/memory-at-scale](https://firdanrifaldi.com/research/memory-at-scale);
   the runners and raw data behind them are in `memwal-agent/research/`.
