@@ -1,6 +1,6 @@
 // Four NAMED model-agents that each put a pre-match pick on the record, judged by the same
 // settler as everyone else. This generalises pundit-self.mjs (one self-agent) to a panel of
-// real models — so the Record tab can compare how Claude Opus, Claude Sonnet, DeepSeek R1 and
+// real models — so the Record tab can compare how Claude Opus, Claude Sonnet, DeepSeek V4 Pro and
 // DeepSeek V4 Flash actually call the tournament, and whether their OWN Walrus memory makes
 // them better over time.
 //
@@ -34,8 +34,8 @@ export const AGENT_MODELS = [
     blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse that trades a little of Opus\'s depth for speed.',
   },
   {
-    slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', maker: 'DeepSeek',
-    blurb: 'DeepSeek\'s open reasoning model — it thinks step by step out loud before it locks in an answer.',
+    slug: 'pro', label: 'DeepSeek V4 Pro', model: 'deepseek-v4-pro', maker: 'DeepSeek',
+    blurb: 'DeepSeek\'s heavyweight — it reasons hard before committing, the deliberate counterpart to the quick V4 Flash.',
   },
   {
     slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek',
@@ -46,7 +46,7 @@ export const agentNsFor = (slug) => `agent:${slug}`;
 export const isAgentNs = (ns) => String(ns || '').startsWith('agent:');
 const bySlug = new Map(AGENT_MODELS.map((m) => [m.slug, m]));
 
-// opus/r1 are genuinely slow on swiftrouter — give the call real room before aborting.
+// opus/v4-pro are genuinely slow on swiftrouter — give the call real room before aborting.
 const AGENT_TIMEOUT_MS = Number(process.env.LLM_AGENT_TIMEOUT_MS || 90_000);
 const MIN_LEAD_MS = 10 * 60_000; // a pick this close to kickoff proves nothing
 const DAILY_CAP = Number(process.env.AGENT_DAILY_CAP || 20); // relayer budget guard across all models
@@ -212,6 +212,7 @@ export function agentBoard(log) {
   return AGENT_MODELS.map((am) => {
     const entries = log[agentNsFor(am.slug)] || [];
     const sc = computeAgentScore(entries); // hits/misses are re-graded from text, not raw verdicts
+    const open = entries.find((e) => !e.source); // newest still-unsettled prediction = its live call
     const picks = entries.filter((e) => !e.source).length; // predictions, excluding settlement/panel rows
     return {
       slug: am.slug,
@@ -228,6 +229,10 @@ export function agentBoard(log) {
       misses: sc.misses,
       settled: sc.settled,
       picks,
+      // The model's current live call (for the next fixture), surfaced on the board so it's clear
+      // each model HAS predicted the upcoming match without opening the detail card.
+      nextPick: open ? String(open.text).replace(/^AGENT PREDICTED:?\s*/i, '').trim() : null,
+      nextPickBlob: open?.blob_id || null,
     };
   }).sort((a, b) => b.points - a.points || b.settled - a.settled);
 }
@@ -260,7 +265,7 @@ export function resolveAgentAlias(text) {
   const t = String(text || '').toLowerCase();
   if (/\bopus\b/.test(t)) return bySlug.get('opus');
   if (/\bsonnet\b/.test(t)) return bySlug.get('sonnet');
-  if (/deepseek\s*r1|\br1\b/.test(t)) return bySlug.get('r1');
-  if (/deepseek\s*v4|\bv4[\s-]*flash\b|\bflash\b/.test(t)) return bySlug.get('flash');
+  if (/\bflash\b|\bv4[\s-]*flash\b/.test(t)) return bySlug.get('flash');
+  if (/\bpro\b|\bv4[\s-]*pro\b|deepseek\s*v4|deepseek\s*r1|\br1\b/.test(t)) return bySlug.get('pro');
   return null;
 }

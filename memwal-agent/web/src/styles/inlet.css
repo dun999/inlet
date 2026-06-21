@@ -427,6 +427,11 @@ a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary)
 .inlet__agentrow .ct { display: none; }
 .inlet__agentrow .go { font-family: var(--font-display); color: var(--gold); opacity: 0; transition: opacity .15s; }
 .inlet .inlet__agentrow:hover .go { opacity: 1; }
+/* The model's live call for the next fixture, on its own full-width line under the row header,
+   so it's obvious each model HAS predicted the upcoming match. */
+.inlet__agentrow .np { grid-column: 1 / -1; margin-top: 0.2rem; font-size: 0.82rem; line-height: 1.3;
+  color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlet__agentrow .np--none { font-style: italic; opacity: 0.7; }
 
 /* The highlighted model card opens as a full-screen modal anchored at the app root (outside the
    transformed coverflow), exactly like the persona detail — so it covers the whole main screen
@@ -705,6 +710,7 @@ a.inlet__blob:hover { color: var(--ink); border-bottom-color: var(--navy); }
 .inlet__chip.hit { color: var(--grn); border: 2px solid var(--grn); }
 .inlet__chip.exact { color: var(--gold); border: 2px solid var(--gold); }
 .inlet__chip.miss { color: var(--red); border: 2px solid var(--red); }
+.inlet__chip.open { color: var(--ink-2); border: 2px solid var(--line-2); }
 .inlet__chip.panel { color: var(--ink-2); border: 2px solid var(--line-2); transform: none; }
 @keyframes il-stamp {
   0% { opacity: 0; transform: scale(2.6) rotate(9deg); }

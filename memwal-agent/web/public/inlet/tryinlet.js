@@ -143,10 +143,10 @@
     }
     if (path === '/agents') {
       return { agents: [
-        { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', maker: 'Anthropic', blurb: 'The heavyweight of Anthropic\'s Claude family — deep reasoning over fast instinct.', points: 8.5, grade: 'A', streak: 4, exact: 2, wr: 80, hits: 4, misses: 1, settled: 5, picks: 6 },
-        { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', maker: 'Anthropic', blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse.', points: 6.5, grade: 'B', streak: 2, exact: 1, wr: 67, hits: 4, misses: 2, settled: 6, picks: 7 },
-        { slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', maker: 'DeepSeek', blurb: 'DeepSeek\'s open reasoning model — thinks step by step before it commits.', points: 5.5, grade: 'C', streak: 1, exact: 1, wr: 60, hits: 3, misses: 2, settled: 5, picks: 6 },
-        { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek', blurb: 'DeepSeek\'s lightweight speed model — quick, cheap, instinctive calls.', points: 3.0, grade: 'D', streak: 0, exact: 0, wr: 50, hits: 2, misses: 2, settled: 4, picks: 5 },
+        { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', maker: 'Anthropic', blurb: 'The heavyweight of Anthropic\'s Claude family — deep reasoning over fast instinct.', points: 8.5, grade: 'A', streak: 4, exact: 2, wr: 80, hits: 4, misses: 1, settled: 5, picks: 6, nextPick: 'Spain to beat Saudi Arabia 3-1' },
+        { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', maker: 'Anthropic', blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse.', points: 6.5, grade: 'B', streak: 2, exact: 1, wr: 67, hits: 4, misses: 2, settled: 6, picks: 7, nextPick: 'Spain to win over Saudi Arabia' },
+        { slug: 'pro', label: 'DeepSeek V4 Pro', model: 'deepseek-v4-pro', maker: 'DeepSeek', blurb: 'DeepSeek\'s heavyweight — reasons hard before committing, the deliberate counterpart to V4 Flash.', points: 5.5, grade: 'C', streak: 1, exact: 1, wr: 60, hits: 3, misses: 2, settled: 5, picks: 6, nextPick: 'Spain by two clear goals' },
+        { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek', blurb: 'DeepSeek\'s lightweight speed model — quick, cheap, instinctive calls.', points: 3.0, grade: 'D', streak: 0, exact: 0, wr: 50, hits: 2, misses: 2, settled: 4, picks: 5, nextPick: 'Saudi Arabia to spring an upset' },
       ] };
     }
     if (path === '/agent-picks') {
@@ -672,7 +672,7 @@
   function gradeCls(g) { return 'agr--' + String(g || '').replace('+', 'p'); }
   function gradePill(g) { return '<span class="agr ' + gradeCls(g) + '">' + esc(g || '—') + '</span>'; }
   function pickChip(e) {
-    if (e.source !== 'settlement') return '';
+    if (e.source !== 'settlement') return '<span class="inlet__chip open">OPEN</span>';
     var g = e.grade || (e.verdict === 'hit' ? 'winner' : 'wrong');
     if (g === 'exact') return '<span class="inlet__chip exact">EXACT +1</span>';
     if (g === 'winner') return '<span class="inlet__chip hit">WINNER +0.5</span>';
@@ -691,10 +691,14 @@
       rows.forEach(function (a) {
         var row = document.createElement('button'); row.type = 'button'; row.className = 'inlet__agentrow';
         var pts = a.points == null ? '—' : a.points + '<span class="u">/10</span>';
+        var nx = a.nextPick
+          ? '<span class="np">📌 ' + esc(a.nextPick) + '</span>'
+          : '<span class="np np--none">no pick on the next match yet</span>';
         row.innerHTML = '<span class="nm">' + esc(a.label) + '</span>'
           + gradePill(a.grade)
           + '<span class="wr">' + pts + '</span>'
-          + '<span class="go" aria-hidden="true">›</span>';
+          + '<span class="go" aria-hidden="true">›</span>'
+          + nx;
         row.addEventListener('click', function () { showAgentDetail(a.slug); });
         el.appendChild(row);
       });
