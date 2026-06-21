@@ -211,8 +211,7 @@ export async function agentPickForNext({ memwal, log, appendLog, enqueueWrite, s
 export function agentBoard(log) {
   return AGENT_MODELS.map((am) => {
     const entries = log[agentNsFor(am.slug)] || [];
-    const rec = computeRecord(entries);
-    const sc = computeAgentScore(entries);
+    const sc = computeAgentScore(entries); // hits/misses are re-graded from text, not raw verdicts
     const picks = entries.filter((e) => !e.source).length; // predictions, excluding settlement/panel rows
     return {
       slug: am.slug,
@@ -224,10 +223,10 @@ export function agentBoard(log) {
       grade: sc.grade,
       streak: sc.streak,
       exact: sc.exact,
-      wr: rec.settled ? Math.round((rec.hits / rec.settled) * 100) : null,
-      hits: rec.hits,
-      misses: rec.misses,
-      settled: rec.settled,
+      wr: sc.settled ? Math.round((sc.hits / sc.settled) * 100) : null,
+      hits: sc.hits,
+      misses: sc.misses,
+      settled: sc.settled,
       picks,
     };
   }).sort((a, b) => b.points - a.points || b.settled - a.settled);
@@ -247,13 +246,12 @@ export function agentPicks(log, slug) {
     grade: e.source === 'settlement' ? gradeOf(e) : null,
   }));
   const all = log[agentNsFor(am.slug)] || [];
-  const rec = computeRecord(all);
-  const sc = computeAgentScore(all);
+  const sc = computeAgentScore(all); // hits/misses re-graded from text, consistent with points
   return {
     slug: am.slug, label: am.label, model: am.model, maker: am.maker, blurb: am.blurb,
     points: sc.points, grade: sc.grade, streak: sc.streak, exact: sc.exact,
-    wr: rec.settled ? Math.round((rec.hits / rec.settled) * 100) : null,
-    hits: rec.hits, misses: rec.misses, settled: rec.settled, entries,
+    wr: sc.settled ? Math.round((sc.hits / sc.settled) * 100) : null,
+    hits: sc.hits, misses: sc.misses, settled: sc.settled, entries,
   };
 }
 

@@ -716,7 +716,9 @@
       else entries.forEach(function (e) {
         var d = document.createElement('div'); d.className = 'h';
         var chip = pickChip(e);
-        var clean = String(e.text || '').replace(/^AGENT PREDICTED:?\s*/i, '');
+        var clean = String(e.text || '')
+          .replace(/^SETTLED (HIT|MISS):\s*/i, '')
+          .replace(/^(AGENT|USER) PREDICTED:?\s*/i, '');
         var meta = e.blob_id ? blobChip(e.blob_id) : '';
         if (e.at) meta += (meta ? ' · ' : '') + esc(new Date(e.at).toLocaleDateString());
         d.innerHTML = '<div>' + chip + esc(clean) + '</div>' + (meta ? '<div class="inlet__memmeta">' + meta + '</div>' : '');

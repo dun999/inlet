@@ -44,10 +44,48 @@ export function computeRecord(entries = []) {
   return { hits, misses, settled: hits + misses };
 }
 
-// Map a settlement entry to its score grade. New settlements carry an explicit `grade`
-// ("exact" | "winner" | "wrong"); older ones only have a hit/miss verdict, so we approximate:
-// a legacy hit counts as a correct winner (+0.5), a legacy miss as wrong (−1).
+// Re-derive a settlement's grade DETERMINISTICALLY from its own text, which carries both the
+// prediction and the final score in a fixed shape: `… "<prediction>" — <home> <hs>-<as> <away>
+// on <date>. …`. This is authoritative and screen-/LLM-independent: it correctly scores an exact
+// scoreline as "exact", a right winner with the wrong score as "winner", and a wrong call as
+// "wrong" — and it FIXES picks the LLM judge mis-graded (incl. legacy rows frozen on Walrus that
+// the old judge wrongly marked MISS for a correct winner), all without rewriting the blob.
+const TEAM_OF = (pred, home, away) => {
+  const hi = pred.indexOf(home.toLowerCase());
+  const ai = pred.indexOf(away.toLowerCase());
+  if (hi === -1 && ai === -1) return null;
+  if (hi === -1) return 'away';
+  if (ai === -1) return 'home';
+  return hi <= ai ? 'home' : 'away'; // the team named first is the predicted winner
+};
+export function regradeFromText(text) {
+  const s = String(text || '');
+  // Final score from the structured tail; team names may be multi-word ("Ivory Coast").
+  const m = s.match(/—\s*(.+?)\s+(\d+)\s*-\s*(\d+)\s+(.+?)\s+on\s+\d{4}-\d{2}-\d{2}/);
+  if (!m) return null;
+  const home = m[1].trim(), hs = +m[2], as = +m[3], away = m[4].trim();
+  const quoted = s.match(/"([^"]*)"/);
+  const pred = (quoted ? quoted[1] : s).toLowerCase();
+  const actual = hs > as ? 'home' : as > hs ? 'away' : 'draw';
+  const drawCall = /\b(draw|tie|tied|level|all square|stalemate|share the spoils|honours even)\b/.test(pred);
+  const predWinner = drawCall ? 'draw' : TEAM_OF(pred, home, away);
+  if (!predWinner) return null; // can't identify the call — let the caller fall back
+  if (predWinner !== actual) return 'wrong';
+  // Correct outcome: exact only if the predicted scoreline matches (compared winner-first, so
+  // "2-1" scores exact against a 2-1 win regardless of which team was written first).
+  const ps = pred.match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/);
+  if (!ps) return 'winner';
+  const pHi = Math.max(+ps[1], +ps[2]), pLo = Math.min(+ps[1], +ps[2]);
+  const aHi = Math.max(hs, as), aLo = Math.min(hs, as);
+  return pHi === aHi && pLo === aLo ? 'exact' : 'winner';
+}
+
+// Map a settlement entry to its score grade. The deterministic text re-grade is authoritative;
+// only when it can't parse the entry do we fall back to a stored grade or the hit/miss verdict.
 export function gradeOf(entry) {
+  if (entry?.source !== 'settlement') return null;
+  const fromText = regradeFromText(entry?.text);
+  if (fromText) return fromText;
   const g = entry?.grade;
   if (g === 'exact' || g === 'winner' || g === 'wrong') return g;
   if (entry?.verdict === 'hit') return 'winner';

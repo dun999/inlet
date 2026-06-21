@@ -55,12 +55,20 @@ body { overflow-x: clip; }
 /* Full-bleed: the shelf spans the whole viewport and breaks out of the centred
    column, so the active card is large and its neighbours fly past the page edges. */
 .inlet__app.on {
-  /* Size the shelf to the space left under the header so the PAGE itself never scrolls —
-     each card scrolls its own content instead. The subtrahend is the header + dots band. */
+  /* The shelf FILLS the space left under the masthead via the flex chain below, so the page
+     never scrolls on any screen and each card is as tall as the viewport allows. No magic
+     header constant — the masthead takes its natural height and the shelf takes the rest. */
   display: flex; flex-direction: column; gap: 0.9rem;
-  height: clamp(440px, calc(100dvh - 21rem), 820px);
+  flex: 1 1 auto; min-height: 0;
   width: 100vw; margin-left: calc(50% - 50vw);
 }
+/* Lock the try page to exactly one viewport and run a flex chain from <body> down to the shelf
+   so it fills the leftover height instead of overflowing. Scoped to this page via :has(.trywrap). */
+html:has(.trywrap) { height: 100%; }
+body:has(.trywrap) { height: 100vh; min-height: 0; overflow: hidden; }
+body:has(.trywrap) main { display: flex; flex-direction: column; min-height: 0; padding-top: 1rem; padding-bottom: 1rem; }
+.trywrap { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.trywrap > .inlet { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .stagewrap { position: relative; flex: 1; min-height: 0; }
 /* World Cup 26 "vibe": modern flat single-colour shapes in the gutters behind the
    opaque cards (the .wcid layer below). No gradients, no two colours combined —
@@ -457,7 +465,6 @@ a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary)
 .inlet button.inlet__ex:hover { opacity: 1; border-color: var(--fg-secondary); }
 
 @media (max-width: 768px) {
-  .inlet__app.on { height: clamp(440px, 72svh, 640px); }
   .ilcard { width: 88%; border-radius: 14px; }
   .shelfnav { display: none; }
   .ilcard__body { padding: 0.85rem 0.9rem; }
