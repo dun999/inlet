@@ -143,10 +143,10 @@
     }
     if (path === '/agents') {
       return { agents: [
-        { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', maker: 'Anthropic', blurb: 'The heavyweight of Anthropic\'s Claude family — deep reasoning over fast instinct.', wr: 80, hits: 4, misses: 1, settled: 5, picks: 6 },
-        { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', maker: 'Anthropic', blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse.', wr: 67, hits: 4, misses: 2, settled: 6, picks: 7 },
-        { slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', maker: 'DeepSeek', blurb: 'DeepSeek\'s open reasoning model — thinks step by step before it commits.', wr: 60, hits: 3, misses: 2, settled: 5, picks: 6 },
-        { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek', blurb: 'DeepSeek\'s lightweight speed model — quick, cheap, instinctive calls.', wr: 50, hits: 2, misses: 2, settled: 4, picks: 5 },
+        { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', maker: 'Anthropic', blurb: 'The heavyweight of Anthropic\'s Claude family — deep reasoning over fast instinct.', points: 8.5, grade: 'A', streak: 4, exact: 2, wr: 80, hits: 4, misses: 1, settled: 5, picks: 6 },
+        { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', maker: 'Anthropic', blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse.', points: 6.5, grade: 'B', streak: 2, exact: 1, wr: 67, hits: 4, misses: 2, settled: 6, picks: 7 },
+        { slug: 'r1', label: 'DeepSeek R1', model: 'deepseek-r1-0528', maker: 'DeepSeek', blurb: 'DeepSeek\'s open reasoning model — thinks step by step before it commits.', points: 5.5, grade: 'C', streak: 1, exact: 1, wr: 60, hits: 3, misses: 2, settled: 5, picks: 6 },
+        { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek', blurb: 'DeepSeek\'s lightweight speed model — quick, cheap, instinctive calls.', points: 3.0, grade: 'D', streak: 0, exact: 0, wr: 50, hits: 2, misses: 2, settled: 4, picks: 5 },
       ] };
     }
     if (path === '/agent-picks') {
@@ -154,9 +154,12 @@
       var ad = (demoApi('/agents').agents).find(function (x) { return x.slug === aslug; }) || {};
       return {
         slug: aslug, label: ad.label || aslug, model: ad.model || aslug, maker: ad.maker || '', blurb: ad.blurb || '',
+        points: ad.points == null ? 5 : ad.points, grade: ad.grade || 'C', streak: ad.streak || 0, exact: ad.exact || 0,
         wr: ad.wr == null ? null : ad.wr, hits: ad.hits || 0, misses: ad.misses || 0, settled: ad.settled || 0,
         entries: [
-          { text: 'SETTLED HIT: AGENT PREDICTED "France beat Senegal" — France 3-1 Senegal on 2026-06-11.', source: 'settlement', verdict: 'hit', blob_id: 'demoAGENThit', at: dseed(7) },
+          { text: 'SETTLED HIT: AGENT PREDICTED "France beat Senegal 3-1" — France 3-1 Senegal on 2026-06-11.', source: 'settlement', verdict: 'hit', grade: 'exact', blob_id: 'demoAGENTexact', at: dseed(8) },
+          { text: 'SETTLED HIT: AGENT PREDICTED "Japan beat Tunisia 2-0" — Tunisia 0-4 Japan on 2026-06-13.', source: 'settlement', verdict: 'hit', grade: 'winner', blob_id: 'demoAGENTwin', at: dseed(6) },
+          { text: 'SETTLED MISS: AGENT PREDICTED "Spain to beat Brazil" — Spain 0-2 Brazil on 2026-06-12.', source: 'settlement', verdict: 'miss', grade: 'wrong', blob_id: 'demoAGENTmiss', at: dseed(5) },
           { text: 'AGENT PREDICTED: Brazil edge Morocco in a tight one.', blob_id: 'demoAGENTopen', at: dseed(2) },
         ],
       };
@@ -644,9 +647,20 @@
     }
   }
 
-  // The Agent board: four named AI models, win rate only. Tap a row to open that model's full
-  // card (win rate, W–L, a one-line "who made it", and its pick history with blob ids). Users can
-  // read these but never write an agent namespace. Re-fetched on each view so WR stays current.
+  // A model's trust grade as a coloured pill (A+/A/B/C/D), and the verdict chip for one settled
+  // pick keyed to its score grade (exact +1, right winner +0.5, wrong −1).
+  function gradeCls(g) { return 'agr--' + String(g || '').replace('+', 'p'); }
+  function gradePill(g) { return '<span class="agr ' + gradeCls(g) + '">' + esc(g || '—') + '</span>'; }
+  function pickChip(e) {
+    if (e.source !== 'settlement') return '';
+    var g = e.grade || (e.verdict === 'hit' ? 'winner' : 'wrong');
+    if (g === 'exact') return '<span class="inlet__chip exact">EXACT +1</span>';
+    if (g === 'winner') return '<span class="inlet__chip hit">WINNER +0.5</span>';
+    return '<span class="inlet__chip miss">WRONG −1</span>';
+  }
+  // The Agent board: four named AI models scored on points + trust grade. Tap a row to open that
+  // model's full card (points, grade, W–L, who made it, and its pick history with blob ids). Users
+  // can read these but never write an agent namespace. Re-fetched on each view so scores stay current.
   async function loadAgents() {
     var el = $('il-agents'); if (!el) return;
     try {
@@ -656,10 +670,10 @@
       el.innerHTML = '';
       rows.forEach(function (a) {
         var row = document.createElement('button'); row.type = 'button'; row.className = 'inlet__agentrow';
-        var wr = a.wr == null ? '—' : a.wr + '%';
+        var pts = a.points == null ? '—' : a.points + '<span class="u">/10</span>';
         row.innerHTML = '<span class="nm">' + esc(a.label) + '</span>'
-          + '<span class="wr">' + wr + ' WR</span>'
-          + '<span class="ct">' + a.settled + ' settled</span>'
+          + gradePill(a.grade)
+          + '<span class="wr">' + pts + '</span>'
           + '<span class="go" aria-hidden="true">›</span>';
         row.addEventListener('click', function () { showAgentDetail(a.slug); });
         el.appendChild(row);
@@ -680,16 +694,18 @@
     requestAnimationFrame(function () { requestAnimationFrame(function () { modal.classList.add('open'); }); });
     try {
       var out = await api('/agent-picks', { slug: slug });
-      var wr = out.wr == null ? '—' : out.wr + '%';
+      var pts = out.points == null ? '—' : out.points;
       var entries = (out.entries || []);
+      var streakNote = out.streak >= 2 ? ' · ' + out.streak + ' in a row' : '';
       var h = '<div class="inlet__agentcard">'
         + '<div class="inlet__agentname">' + esc(out.label) + '</div>'
         + '<div class="inlet__agentmaker">' + esc(out.maker || '') + (out.model ? ' · ' + esc(out.model) : '') + '</div>'
         + '<div class="inlet__agentstats">'
-        + '<div class="st"><span class="v">' + wr + '</span><span class="k">win rate</span></div>'
-        + '<div class="st"><span class="v">' + (out.hits || 0) + '–' + (out.misses || 0) + '</span><span class="k">W–L</span></div>'
-        + '<div class="st"><span class="v">' + (out.settled || 0) + '</span><span class="k">settled</span></div>'
+        + '<div class="st"><span class="v">' + pts + '<span class="u">/10</span></span><span class="k">points</span></div>'
+        + '<div class="st"><span class="v">' + gradePill(out.grade) + '</span><span class="k">trust grade</span></div>'
+        + '<div class="st"><span class="v">' + (out.hits || 0) + '–' + (out.misses || 0) + '</span><span class="k">W–L' + streakNote + '</span></div>'
         + '</div>'
+        + '<div class="inlet__agentscoring">Starts at 5 · exact score <b>+1</b> · right winner <b>+0.5</b> · wrong <b>−1</b> · capped 0–10. Grades: ≤3 D · ≤6 C · ≤8 B · &gt;8 A · A+ at 10 on a 5-streak.</div>'
         + (out.blurb ? '<div class="inlet__agentblurb">' + esc(out.blurb) + '</div>' : '')
         + '<div class="inlet__agenthistlabel">Picks on record</div>'
         + '<div class="inlet__agenthist" id="il-agenthist2"></div>'
@@ -699,9 +715,7 @@
       if (!entries.length) { host.innerHTML = '<span class="inlet__muted">No picks on record yet.</span>'; }
       else entries.forEach(function (e) {
         var d = document.createElement('div'); d.className = 'h';
-        var chip = e.source === 'settlement'
-          ? '<span class="inlet__chip ' + (e.verdict === 'hit' ? 'hit' : 'miss') + '">' + (e.verdict === 'hit' ? 'HIT' : 'MISS') + '</span>'
-          : '';
+        var chip = pickChip(e);
         var clean = String(e.text || '').replace(/^AGENT PREDICTED:?\s*/i, '');
         var meta = e.blob_id ? blobChip(e.blob_id) : '';
         if (e.at) meta += (meta ? ' · ' : '') + esc(new Date(e.at).toLocaleDateString());

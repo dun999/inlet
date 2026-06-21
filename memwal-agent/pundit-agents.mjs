@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { llmChat } from './lib.mjs';
 import { todaysFixtures } from './results.mjs';
-import { computeRecord } from './settle.mjs';
+import { computeRecord, computeAgentScore, gradeOf } from './settle.mjs';
 import { tierEnabled, tierWrite } from './memtier.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -206,11 +206,13 @@ export async function agentPickForNext({ memwal, log, appendLog, enqueueWrite, s
   return { am, match: m, entry, fresh: true };
 }
 
-// WR-only board (no W-L) for the Record tab.
+// Score-based board for the Record tab: points out of 10 + trust grade (A+/A/B/C/D), sorted
+// best-first so the leaderboard reads top-to-bottom. Win rate is kept too for reference.
 export function agentBoard(log) {
   return AGENT_MODELS.map((am) => {
     const entries = log[agentNsFor(am.slug)] || [];
     const rec = computeRecord(entries);
+    const sc = computeAgentScore(entries);
     const picks = entries.filter((e) => !e.source).length; // predictions, excluding settlement/panel rows
     return {
       slug: am.slug,
@@ -218,16 +220,21 @@ export function agentBoard(log) {
       model: am.model,
       maker: am.maker,
       blurb: am.blurb,
+      points: sc.points,
+      grade: sc.grade,
+      streak: sc.streak,
+      exact: sc.exact,
       wr: rec.settled ? Math.round((rec.hits / rec.settled) * 100) : null,
       hits: rec.hits,
       misses: rec.misses,
       settled: rec.settled,
       picks,
     };
-  });
+  }).sort((a, b) => b.points - a.points || b.settled - a.settled);
 }
 
-// A model's pick history (read-only), newest first, with blob ids for the on-chain proof.
+// A model's pick history (read-only), newest first, with blob ids for the on-chain proof. Each
+// settled pick carries its score grade (exact/winner/wrong) so the detail can show how it scored.
 export function agentPicks(log, slug) {
   const am = bySlug.get(slug);
   if (!am) return null;
@@ -237,10 +244,14 @@ export function agentPicks(log, slug) {
     at: e.at || null,
     source: e.source || null,
     verdict: e.verdict || null,
+    grade: e.source === 'settlement' ? gradeOf(e) : null,
   }));
-  const rec = computeRecord(log[agentNsFor(am.slug)] || []);
+  const all = log[agentNsFor(am.slug)] || [];
+  const rec = computeRecord(all);
+  const sc = computeAgentScore(all);
   return {
     slug: am.slug, label: am.label, model: am.model, maker: am.maker, blurb: am.blurb,
+    points: sc.points, grade: sc.grade, streak: sc.streak, exact: sc.exact,
     wr: rec.settled ? Math.round((rec.hits / rec.settled) * 100) : null,
     hits: rec.hits, misses: rec.misses, settled: rec.settled, entries,
   };

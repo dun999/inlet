@@ -44,19 +44,78 @@ export function computeRecord(entries = []) {
   return { hits, misses, settled: hits + misses };
 }
 
+// Map a settlement entry to its score grade. New settlements carry an explicit `grade`
+// ("exact" | "winner" | "wrong"); older ones only have a hit/miss verdict, so we approximate:
+// a legacy hit counts as a correct winner (+0.5), a legacy miss as wrong (−1).
+export function gradeOf(entry) {
+  const g = entry?.grade;
+  if (g === 'exact' || g === 'winner' || g === 'wrong') return g;
+  if (entry?.verdict === 'hit') return 'winner';
+  if (entry?.verdict === 'miss') return 'wrong';
+  return null;
+}
+
+// The agent scoreboard. Every model starts at 5 points; an exact-scoreline win is +1, a
+// right-winner-wrong-score (or winner-only) call is +0.5, a wrong call is −1. The running
+// total is clamped to [0, 10] after every settlement (so the cap is real, not just a display
+// limit). Trust grade: ≤3 D · ≤6 C · ≤8 B · >8 A, and A+ once a model sits at the 10-point
+// ceiling on a streak of at least 5 correct calls in a row.
+const POINTS_START = 5;
+const POINTS_MIN = 0;
+const POINTS_MAX = 10;
+const GRADE_POINTS = { exact: 1, winner: 0.5, wrong: -1 };
+
+export function trustLetter(points, streak = 0) {
+  if (points >= POINTS_MAX && streak >= 5) return 'A+';
+  if (points <= 3) return 'D';
+  if (points <= 6) return 'C';
+  if (points <= 8) return 'B';
+  return 'A';
+}
+
+export function computeAgentScore(entries = []) {
+  const settled = entries
+    .filter((e) => e?.source === 'settlement')
+    .map((e) => ({ at: e.at || '', grade: gradeOf(e) }))
+    .filter((e) => e.grade)
+    .sort((a, b) => String(a.at).localeCompare(String(b.at))); // oldest → newest
+  let points = POINTS_START;
+  let hits = 0;
+  let misses = 0;
+  let exact = 0;
+  let streak = 0; // current run of correct calls, counted from the newest backward
+  for (const s of settled) {
+    points = Math.min(POINTS_MAX, Math.max(POINTS_MIN, points + GRADE_POINTS[s.grade]));
+    if (s.grade === 'wrong') misses += 1;
+    else { hits += 1; if (s.grade === 'exact') exact += 1; }
+  }
+  for (let i = settled.length - 1; i >= 0; i -= 1) {
+    if (settled[i].grade === 'wrong') break;
+    streak += 1;
+  }
+  points = Math.round(points * 10) / 10; // one decimal, e.g. 7.5
+  return { points, grade: trustLetter(points, streak), streak, settled: settled.length, hits, misses, exact };
+}
+
 const JUDGE_SYSTEM =
   'You are a strict settler of football predictions for World Cup 2026. You get FINISHED matches ' +
   '(with kickoff times) and stored statements (which may start with "AGENT PREDICTED:" or "USER PREDICTED:"). Decide which statements ' +
   'are now settled by these specific finished matches.\n' +
+  'A prediction is judged on the OUTCOME (which side won, or a draw), NOT on guessing the exact score. ' +
+  'Calling the right winner is a hit even if the scoreline is off — "Japan to win 2-0" when Japan win 4-0 is still a HIT.\n' +
   'Rules:\n' +
-  '- verdict "hit": the statement clearly predicted the outcome that happened in one listed match ' +
-  '(winner, a draw, or an explicit scoreline) AND was stored BEFORE that match kicked off.\n' +
-  '- verdict "miss": the statement clearly predicted an outcome for one listed match and was wrong, ' +
-  'stored before kickoff.\n' +
+  '- verdict "hit": the statement called the correct outcome of one listed match — the winning side, or ' +
+  'a draw — AND was stored BEFORE that match kicked off.\n' +
+  '- verdict "miss": the statement called a winner or draw for one listed match and got the outcome ' +
+  'wrong (the other side won, or it was a draw they did not call), stored before kickoff.\n' +
   '- anything else — future or unlisted matches, whole-tournament calls (e.g. "X will win the World Cup"), ' +
   'vague opinions, statements stored after kickoff — is NOT settled: leave it out entirely.\n' +
+  'Also return a "grade" scoring how precise a HIT was (for a miss, always "wrong"):\n' +
+  '- "exact": correct outcome AND the statement gave an explicit final scoreline that exactly matches the result.\n' +
+  '- "winner": correct outcome but no exact scoreline match (no score given, or a different score).\n' +
+  '- "wrong": the outcome was wrong (always pair this with verdict "miss").\n' +
   'Respond with ONLY a JSON array, no prose, no code fences: ' +
-  '[{"c": <statement index>, "r": <match index>, "verdict": "hit"|"miss", "reason": "<one short sentence>"}]. ' +
+  '[{"c": <statement index>, "r": <match index>, "verdict": "hit"|"miss", "grade": "exact"|"winner"|"wrong", "reason": "<one short sentence>"}]. ' +
   'Empty array if nothing settles. Be conservative: when in doubt, leave it out.';
 
 export async function judgeSettlements({ candidates, results }) {
@@ -84,15 +143,24 @@ export async function judgeSettlements({ candidates, results }) {
     const cleaned = raw.replace(/^```(?:json)?/m, '').replace(/```\s*$/m, '').trim();
     const arr = JSON.parse(cleaned.slice(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1));
     if (!Array.isArray(arr)) return [];
-    return arr.filter(
-      (x) =>
-        x &&
-        Number.isInteger(x.c) &&
-        Number.isInteger(x.r) &&
-        candidates[x.c] &&
-        results[x.r] &&
-        (x.verdict === 'hit' || x.verdict === 'miss')
-    );
+    return arr
+      .filter(
+        (x) =>
+          x &&
+          Number.isInteger(x.c) &&
+          Number.isInteger(x.r) &&
+          candidates[x.c] &&
+          results[x.r] &&
+          (x.verdict === 'hit' || x.verdict === 'miss')
+      )
+      .map((x) => {
+        // Normalise grade so it always agrees with the verdict: a miss is always "wrong", and a
+        // hit defaults to "winner" unless the model explicitly graded an exact scoreline.
+        let grade = x.grade;
+        if (x.verdict === 'miss') grade = 'wrong';
+        else if (grade !== 'exact' && grade !== 'winner') grade = 'winner';
+        return { ...x, grade };
+      });
   } catch {
     return [];
   }
@@ -135,6 +203,7 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
     const cand = candidates[j.c];
     const match = results[j.r];
     const verdict = j.verdict;
+    const grade = j.grade || (verdict === 'hit' ? 'winner' : 'wrong');
     let prefixText = 'they said';
     if (/^AGENT\s+PREDICTED:?/i.test(cand.text)) {
       prefixText = 'AGENT PREDICTED';
@@ -151,9 +220,9 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
     if (tierEnabled()) tierWrite(ns, text, { type: 'calibration', at }).catch(() => {});
     try {
       const r = await memwal.rememberAndWait(text, ns, { timeoutMs: 120_000 });
-      appendLog(ns, { text, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'settlement', verdict });
+      appendLog(ns, { text, blob_id: r?.blob_id || null, id: r?.id || null, at, source: 'settlement', verdict, grade });
     } catch {
-      appendLog(ns, { text, blob_id: null, id: null, at, source: 'settlement', verdict, pending: true });
+      appendLog(ns, { text, blob_id: null, id: null, at, source: 'settlement', verdict, grade, pending: true });
     }
     ((state.settledMatches ||= {})[ns] ||= []).push(matchKey(match));
     saveSettleState(state);

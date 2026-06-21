@@ -375,10 +375,11 @@ a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary)
 .inlet__lbrow.me .rk, .inlet__lbrow.me .nm, .inlet__lbrow.me .wl { font-weight: 700; color: var(--ink); }
 
 /* Record card: Players ⇄ AI Models segmented toggle + scrollable panel area. */
-.inlet__lbtabs { display: inline-flex; gap: 4px; padding: 5px; margin-bottom: 0.85rem; border-radius: 13px;
+.inlet__lbtabs { display: flex; gap: 5px; padding: 5px; margin-bottom: 0.9rem; border-radius: 14px;
   background: color-mix(in srgb, var(--ink) 7%, transparent); flex: 0 0 auto; }
-.inlet .inlet__lbtab { font-family: var(--font-display); font-weight: 600; font-size: 0.92rem; letter-spacing: 0.01em; padding: 0.78rem 1.3rem;
-  border: none; border-radius: 9px; background: transparent; color: var(--ink-2); cursor: pointer; transition: background .15s ease, color .15s ease; }
+.inlet .inlet__lbtab { flex: 1; min-height: 3rem; display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-display); font-weight: 600; font-size: 0.95rem; letter-spacing: 0.01em; padding: 0.5rem 1.3rem;
+  border: none; border-radius: 10px; background: transparent; color: var(--ink-2); cursor: pointer; transition: background .15s ease, color .15s ease; }
 .inlet .inlet__lbtab:hover { opacity: 1; background: transparent; color: var(--ink); }
 .inlet .inlet__lbtab.is-on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
 .inlet__lbscroll { flex: 1; min-height: 0; overflow-y: auto; }
@@ -389,12 +390,25 @@ a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary)
    a bordered list of rows that each open a sliding detail with stat boxes. */
 .inlet__agents { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 14px; padding: 4px; background: var(--card); }
 .inlet .inlet__agentrow {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; width: 100%;
-  column-gap: 0.7rem; padding: 0.6rem 0.7rem; border: none; border-radius: 8px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; width: 100%;
+  column-gap: 0.6rem; padding: 0.6rem 0.7rem; border: none; border-radius: 8px;
   background: transparent; text-align: left; cursor: pointer; transition: background .15s ease; font: inherit; color: var(--ink);
 }
+.inlet__agentrow .wr .u { color: var(--ink-2); font-size: 0.8em; }
+/* Trust-grade pill (A+/A/B/C/D), used on the board row and in the model card stats. */
+.agr { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; padding: 0 0.35rem;
+  border-radius: 6px; font-family: var(--font-display); font-weight: 700; font-size: 0.82rem; line-height: 1;
+  border: 1px solid currentColor; }
+.agr--Ap { color: var(--gold); }
+.agr--A { color: var(--grn); }
+.agr--B { color: var(--grn); opacity: 0.8; }
+.agr--C { color: var(--ink-2); }
+.agr--D { color: var(--red); }
+/* Re-declare color on every interactive state: the global `.inlet button` slab forces
+   color:var(--paper) (black in dark mode) on :hover/:focus, which would blank the row text. */
+.inlet .inlet__agentrow, .inlet .inlet__agentrow:hover, .inlet .inlet__agentrow:focus { color: var(--ink); }
 .inlet .inlet__agentrow:hover { opacity: 1; background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.inlet__agentrow .nm { font-family: var(--font-body); font-size: 1.02rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlet__agentrow .nm { font-family: var(--font-body); font-size: 1.02rem; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inlet__agentrow .wr { font-family: var(--font-display); font-size: 0.82rem; letter-spacing: 0.03em; color: var(--ink-2); white-space: nowrap; }
 .inlet__agentrow .ct { display: none; }
 .inlet__agentrow .go { font-family: var(--font-display); color: var(--gold); opacity: 0; transition: opacity .15s; }
@@ -425,6 +439,9 @@ a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary)
 .inlet__agentstats .st { border: 1px solid var(--line); border-radius: 5px; padding: 0.5rem; text-align: center; }
 .inlet__agentstats .v { display: block; font-family: var(--font-display); font-size: 1.4rem; line-height: 1; color: var(--ink); }
 .inlet__agentstats .k { display: block; font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.62rem; color: var(--ink-2); margin-top: 0.25rem; }
+.inlet__agentstats .st .agr { font-size: 1.1rem; min-width: 1.9rem; height: 1.9rem; }
+.inlet__agentscoring { font-size: 0.72rem; line-height: 1.5; color: var(--ink-2); border: 1px solid var(--line); border-radius: 8px; padding: 0.55rem 0.7rem; margin-bottom: 1rem; }
+.inlet__agentscoring b { color: var(--ink); font-weight: 600; }
 .inlet__agentblurb { font-size: 0.86rem; line-height: 1.5; color: var(--fg-secondary); margin-bottom: 0.9rem; }
 .inlet__agenthistlabel { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em;
   font-size: 0.72rem; color: var(--ink-2); margin: 0.7rem 0 0.4rem; }
@@ -673,6 +690,7 @@ a.inlet__blob:hover { color: var(--ink); border-bottom-color: var(--navy); }
   letter-spacing: 0.08em; transform: rotate(-3deg);
 }
 .inlet__chip.hit { color: var(--grn); border: 2px solid var(--grn); }
+.inlet__chip.exact { color: var(--gold); border: 2px solid var(--gold); }
 .inlet__chip.miss { color: var(--red); border: 2px solid var(--red); }
 .inlet__chip.panel { color: var(--ink-2); border: 2px solid var(--line-2); transform: none; }
 @keyframes il-stamp {
