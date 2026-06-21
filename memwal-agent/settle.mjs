@@ -280,7 +280,18 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
     .slice(0, 30);
   if (!candidates.length || !results.length) return [];
 
-  const judged = await judgeSettlements({ candidates, results: results.slice(0, 25) });
+  const judged = (await judgeSettlements({ candidates, results: results.slice(0, 25) })).filter((j) => {
+    // Deterministic "stored before kickoff" gate. The judge is TOLD to drop post-kickoff statements,
+    // but it's an LLM and sometimes settles a hindsight call ("Spain won 4-0" typed after the final
+    // whistle) as a hit. When the match has a real kickoff TIME (not just a date), enforce it with the
+    // clock: a statement stamped at/after kickoff can never settle that match. If only a date is known,
+    // trust the judge rather than risk rejecting a legitimate same-day pre-match pick.
+    const m = results[j.r];
+    const k = m && m.kickoff && /T\d\d:\d\d/.test(String(m.kickoff)) ? Date.parse(m.kickoff) : NaN;
+    const at = candidates[j.c]?.at ? Date.parse(candidates[j.c].at) : NaN;
+    if (Number.isNaN(k) || Number.isNaN(at)) return true;
+    return at < k;
+  });
   // One position = one predictor x one match, and it settles ONCE. A user may restate or
   // CHANGE their call across turns (each statement is its own permanent memory), but only a
   // single verdict per match is written — taken from the LATEST pick stored before kickoff.
