@@ -626,10 +626,61 @@ async function retryPendingWrites(budget = 24) {
   }
 }
 
-// Background memory extraction for when the LLM omits the MEMORY marker.
-// Uses the cheap dossier model so the cost is negligible. Runs off the reply path;
-// the memory lands in the mirror once the extraction + Walrus write complete.
+// Server-side fact extraction via the relayer's analyze(): no local LLM call, and it splits a turn
+// into multiple atomic facts. analyze() stores each fact durably on Walrus itself and returns a
+// job id per fact, so we mirror them for display and attach the blob receipt once each lands.
+// Because the relayer already owns the durable write, these rows carry NO pending/inflight flag —
+// the write-behind sweep must never re-store them. Returns true if analyze ran (so the caller does
+// not fall back), false only if analyze is unavailable.
+async function analyzeAndMirror(ns, text, at) {
+  let out;
+  try {
+    out = await memwal.analyze(text, ns);
+  } catch {
+    return false; // analyze unsupported / errored — let the caller use the LLM fallback
+  }
+  const facts = (out?.facts || []).filter((f) => f?.text && f.text.trim());
+  if (!facts.length) return true; // analyze ran and found nothing worth keeping — done, no fallback
+  for (const f of facts) {
+    f._key = 'analyze:' + (f.job_id || f.id);
+    upsertMirror(ns, f._key, { status: 'running', via: 'analyze' }, { create: true, text: f.text.trim(), at });
+  }
+  // Best-effort: poll the relayer to attach blob ids to the rows we just showed. Bounded so a stuck
+  // job can't poll forever against the shared delegate-key rate budget.
+  const remaining = new Map(facts.filter((f) => f.job_id).map((f) => [f.job_id, f]));
+  for (let i = 0; i < 24 && remaining.size; i++) {
+    await new Promise((r) => setTimeout(r, 4000));
+    let results;
+    try {
+      results = (await memwal.getRememberBulkStatus([...remaining.keys()]))?.results || [];
+    } catch {
+      continue;
+    }
+    for (const s of results) {
+      const f = remaining.get(s.job_id);
+      if (!f) continue;
+      if (s.status === 'done' && s.blob_id) {
+        upsertMirror(ns, f._key, { blob_id: s.blob_id, id: s.job_id, status: 'stored' });
+        remaining.delete(s.job_id);
+      } else if (s.status === 'failed' || s.status === 'not_found') {
+        upsertMirror(ns, f._key, { status: '' }); // stored by analyze regardless; just no receipt yet
+        remaining.delete(s.job_id);
+      }
+    }
+  }
+  for (const f of remaining.values()) upsertMirror(ns, f._key, { status: '' }); // poll window elapsed
+  return true;
+}
+
+// Background memory extraction for when the LLM omits the MEMORY marker. Runs off the reply path.
+// Prefers the relayer's analyze() (no LLM call); falls back to a cheap one-sentence local LLM
+// extraction only when analyze is unavailable, then stores that via the durable write queue.
 async function extractAndStoreMemory(ns, userMessage, agentReply, at) {
+  try {
+    if (await analyzeAndMirror(ns, userMessage, at)) return;
+  } catch {
+    // fall through to the local LLM extraction
+  }
   try {
     const extracted = await llmChat([
       { role: 'system', content: 'Extract ONE concise declarative sentence capturing what this user said or predicted. Neutral third person. If nothing worth remembering, respond with exactly NONE. No other text, no prefix.' },
