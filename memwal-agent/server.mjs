@@ -75,9 +75,44 @@ try {
 } catch {
   log = {};
 }
+// A row marked `inflight` was mid-write when the process last stopped, so the queue that owned it
+// is gone. Demote any such stragglers to plain pending so the write-behind sweep finishes them.
+for (const ns of Object.keys(log)) {
+  for (const e of log[ns]) {
+    if (e.inflight) {
+      delete e.inflight;
+      if (!e.blob_id) e.pending = true;
+    }
+  }
+}
 function appendLog(ns, entry) {
   (log[ns] ||= []).unshift(entry);
   log[ns] = log[ns].slice(0, 500);
+  fs.writeFileSync(LOG_FILE, JSON.stringify(log));
+}
+
+// Create-or-update a mirror row by its stable queue `key`. The write queue calls this across a
+// write's lifecycle (queued -> writing/running -> stored|pending|failed) so the row appears in the
+// "what I remember" panel immediately and then updates in place — no duplicate rows, and the user's
+// own prediction shows in their history the instant they make it, not only when the blob lands.
+function upsertMirror(ns, key, patch, { create = false, text, at, meta } = {}) {
+  const arr = (log[ns] ||= []);
+  let row = arr.find((e) => e.key === key);
+  if (!row) {
+    if (!create) return;
+    row = {
+      key,
+      text,
+      at,
+      blob_id: null,
+      id: null,
+      ...(meta?.source ? { source: meta.source } : {}),
+      ...(meta?.verdict ? { verdict: meta.verdict } : {}),
+    };
+    arr.unshift(row);
+    log[ns] = arr.slice(0, 500);
+  }
+  Object.assign(row, patch);
   fs.writeFileSync(LOG_FILE, JSON.stringify(log));
 }
 
@@ -89,16 +124,28 @@ function appendLog(ns, entry) {
 // still treats them as candidates; settlements pass their verdict through.
 const writeQueue = createWriteQueue({
   memwal,
+  // Optimistic row the moment a write is queued: visible right away, marked inflight so the
+  // retry sweep leaves it to the queue.
+  onEnqueue: ({ ns, item, meta }) =>
+    upsertMirror(ns, item.key, { status: 'queued', pending: true, inflight: true }, { create: true, text: item.text, at: item.at, meta }),
+  // Live relayer state (running / uploaded) as the write progresses.
+  onProgress: ({ ns, item, status }) => upsertMirror(ns, item.key, { status }),
+  // Terminal: stamp the blob id and clear inflight. A pending/failed landing drops inflight too so
+  // the write-behind sweep can take over. create:true backstops a row that was never optimistically
+  // written (e.g. the panel was sliced past 500 entries).
   onLanded: ({ ns, item, result, meta, pending }) =>
-    appendLog(ns, {
-      text: item.text,
-      blob_id: result?.blob_id || null,
-      id: result?.id || null,
-      at: item.at,
-      ...(meta?.source ? { source: meta.source } : {}),
-      ...(meta?.verdict ? { verdict: meta.verdict } : {}),
-      pending: Boolean(pending),
-    }),
+    upsertMirror(
+      ns,
+      item.key,
+      {
+        blob_id: result?.blob_id || null,
+        id: result?.id || null,
+        status: item.status,
+        pending: Boolean(pending),
+        inflight: false,
+      },
+      { create: true, text: item.text, at: item.at, meta }
+    ),
 });
 
 // Single durable write, serialized account-wide through the queue. The mirror entry is written by
@@ -537,7 +584,7 @@ async function recordResult(match) {
 // it is what keeps "every memory lives on Walrus" true across outages. ---
 function pendingCount() {
   let n = 0;
-  for (const ns of Object.keys(log)) for (const e of log[ns]) if (e.pending && !e.blob_id) n += 1;
+  for (const ns of Object.keys(log)) for (const e of log[ns]) if (e.pending && !e.blob_id && !e.inflight) n += 1;
   return n;
 }
 let retryBusy = false;
@@ -549,7 +596,7 @@ async function retryPendingWrites(budget = 24) {
     for (const ns of Object.keys(log)) {
       for (const e of log[ns]) {
         if (budget <= 0) break;
-        if (!e.pending || e.blob_id || !e.text) continue;
+        if (!e.pending || e.blob_id || !e.text || e.inflight) continue;
         budget -= 1;
         // Mirror keys map to Walrus namespaces 1:1, except dossier mirrors ('profile:<ns>')
         // which live in the '<ns>-profile' namespace on Walrus.
