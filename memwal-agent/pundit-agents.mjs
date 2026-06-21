@@ -170,18 +170,23 @@ export async function agentPredictDue({ memwal, log, appendLog, enqueueWrite }) 
   if (!m) return [];
   const state = readState();
   const todayKey = new Date().toISOString().slice(0, 10);
-  let madeToday = Object.values(state.predicted).filter((t) => String(t).slice(0, 10) === todayKey).length;
-  const made = [];
-  for (const am of AGENT_MODELS) {
-    if (state.predicted[`${am.slug}:${m.id}`]) continue; // already called for this match
-    if (madeToday >= DAILY_CAP) break; // protect the relayer budget
-    const text = await makePick({ memwal, log, appendLog, enqueueWrite, am, m, state });
-    if (text) {
-      madeToday += 1;
-      made.push({ slug: am.slug, match: `${m.home} vs ${m.away}`, text });
-    }
-  }
-  return made;
+  const madeToday = Object.values(state.predicted).filter((t) => String(t).slice(0, 10) === todayKey).length;
+  // Models that still owe a pick for this match, capped at the remaining daily budget.
+  const eligible = AGENT_MODELS.filter((am) => !state.predicted[`${am.slug}:${m.id}`]);
+  const toRun = eligible.slice(0, Math.max(0, DAILY_CAP - madeToday));
+  if (!toRun.length) return [];
+  // Run the models in parallel: each pick is an independent ~90s LLM call, so awaiting them in
+  // series made a 4-model cycle ~4x slower than it needs to be. Their durable writes also land
+  // close together now, so the write queue can fold them into a single rememberBulk flush. Picks
+  // stay unbiased (each model still recalls only its OWN namespace) and makePick coalesces per
+  // (model, match), so this can't double-call or double-write.
+  const settled = await Promise.all(
+    toRun.map(async (am) => {
+      const text = await makePick({ memwal, log, appendLog, enqueueWrite, am, m, state });
+      return text ? { slug: am.slug, match: `${m.home} vs ${m.away}`, text } : null;
+    })
+  );
+  return settled.filter(Boolean);
 }
 
 // On-demand: relay a model's existing pick for the next fixture if it has one (NO LLM call);
