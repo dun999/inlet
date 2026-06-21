@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { llmChat } from './lib.mjs';
 import { todaysFixtures } from './results.mjs';
-import { computeRecord, computeAgentScore, gradeOf } from './settle.mjs';
+import { computeRecord, computeAgentScore, gradeOf, verdictOf, normalizeSettlementText } from './settle.mjs';
 import { tierEnabled, tierWrite } from './memtier.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,15 +64,25 @@ const saveState = (s) => {
 };
 
 const systemFor = (label) =>
-  `You are ${label}, an AI model making YOUR OWN pre-match World Cup 2026 pick that will be judged ` +
-  `against the real result — a wrong call goes on your permanent record. You are given ONLY your own ` +
-  `past picks and their settled HIT/MISS verdicts, each dated [YYYY-MM-DD]; you cannot see other models. ` +
-  `Learn from them: if a similar call missed before, adjust and say so, citing that pick's exact date ` +
-  `written plainly (like "on 11 June"), never in bracket form and never an invented date.\n` +
-  `Reply with EXACTLY ONE sentence: a clear, settleable pick for this match (a winner or a draw; a ` +
-  `scoreline only if confident) followed by a brief reason. First person, plain text, no markdown, ` +
-  `no hedging into both outcomes. Output ONLY that final pick sentence — do NOT restate the task, ` +
-  `do NOT narrate your reasoning or list your past picks, do NOT think out loud.`;
+  `You are ${label}, an AI model making YOUR OWN pre-match World Cup 2026 pick, judged against the ` +
+  `real result and kept on your permanent record.\n` +
+  `HOW YOU ARE SCORED — this is the actual rule, trust it over any instinct:\n` +
+  `- You are judged on the OUTCOME: which side wins, or a draw.\n` +
+  `- Call the right side and it is a HIT — even if you also gave a scoreline that turned out wrong ` +
+  `(say "2-0" and it ends 2-1: still a HIT). A wrong scoreline NEVER costs you anything as long as ` +
+  `the winner is right.\n` +
+  `- Naming the exact final scoreline on top of the right winner scores EVEN higher (a bonus).\n` +
+  `- Only calling the wrong side — or a draw that did not happen — is a MISS.\n` +
+  `So there is NO downside to committing to a confident scoreline: be bold and specific, never hedge ` +
+  `or go vague to "play it safe". A past pick marked HIT was correct even if its scoreline missed, so ` +
+  `do NOT "learn" to drop scorelines.\n` +
+  `You are given ONLY your own past picks and their settled HIT/MISS verdicts, each dated; you cannot ` +
+  `see other models. Learn from them: if you called a WINNER wrong before, adjust and say so, citing ` +
+  `that pick's date plainly (like "on 11 June"), never in bracket form and never an invented date.\n` +
+  `Reply with EXACTLY ONE sentence: a clear, settleable pick for this match (a winner or a draw, with ` +
+  `a confident scoreline) followed by a brief reason. First person, plain text, no markdown, no ` +
+  `hedging into both outcomes. Output ONLY that final pick sentence — do NOT restate the task, do NOT ` +
+  `narrate your reasoning or list your past picks, do NOT think out loud.`;
 
 // Reasoning-style models (notably V4 Pro) sometimes narrate their working into the answer
 // ("We are asked to make a pick… We have one past pick…") and can even be cut off mid-thought before
@@ -118,7 +128,10 @@ async function ownContext({ memwal, log, ns, m }) {
   }
   const dated = past.map((r) => {
     const e = (log[ns] || []).find((x) => x.text === r.text);
-    return `- ${e?.at ? '[' + String(e.at).slice(0, 10) + '] ' : ''}${r.text}`;
+    // Show the deterministically-correct HIT/MISS label, so a model never "learns" the wrong lesson
+    // from a settlement the old judge mislabelled (a correct winner frozen on Walrus as a MISS).
+    const shown = normalizeSettlementText(r.text);
+    return `- ${e?.at ? '[' + String(e.at).slice(0, 10) + '] ' : ''}${shown}`;
   });
   const record = computeRecord(log[ns]);
   return [
@@ -268,11 +281,12 @@ export function agentPicks(log, slug) {
   const am = bySlug.get(slug);
   if (!am) return null;
   const entries = (log[agentNsFor(am.slug)] || []).slice(0, 50).map((e) => ({
-    text: e.text,
+    // Display the deterministically re-graded label/verdict, not the raw stored one the LLM judge set.
+    text: e.source === 'settlement' ? normalizeSettlementText(e.text) : e.text,
     blob_id: e.blob_id || null,
     at: e.at || null,
     source: e.source || null,
-    verdict: e.verdict || null,
+    verdict: e.source === 'settlement' ? verdictOf(e) : null,
     grade: e.source === 'settlement' ? gradeOf(e) : null,
   }));
   const all = log[agentNsFor(am.slug)] || [];

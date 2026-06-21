@@ -32,14 +32,18 @@ export function saveSettleState(state) {
 
 const hashOf = (text) => crypto.createHash('sha1').update(String(text)).digest('hex').slice(0, 12);
 
-// A user's settled record, straight from their display-mirror entries.
+// A user's settled record, straight from their display-mirror entries. Hit/miss is taken from the
+// DETERMINISTIC score re-grade (verdictOf), not the raw stored verdict — so a right-winner/wrong-
+// scoreline call counts as a hit, and the ~29% of legacy rows the old LLM judge mislabelled
+// self-correct here without rewriting any blob.
 export function computeRecord(entries = []) {
   let hits = 0;
   let misses = 0;
   for (const e of entries) {
     if (e?.source !== 'settlement') continue;
-    if (e.verdict === 'hit') hits += 1;
-    else if (e.verdict === 'miss') misses += 1;
+    const v = verdictOf(e);
+    if (v === 'hit') hits += 1;
+    else if (v === 'miss') misses += 1;
   }
   return { hits, misses, settled: hits + misses };
 }
@@ -91,6 +95,29 @@ export function gradeOf(entry) {
   if (entry?.verdict === 'hit') return 'winner';
   if (entry?.verdict === 'miss') return 'wrong';
   return null;
+}
+
+// Authoritative hit/miss for a settlement, derived from its deterministic score grade. Calling the
+// right side is a HIT (grade exact or winner); only the wrong side is a MISS. Falls back to the
+// stored verdict only when the text can't be re-graded (e.g. an unusual phrasing the parser misses).
+export function verdictOf(entry) {
+  const g = gradeOf(entry);
+  if (g) return g === 'wrong' ? 'miss' : 'hit';
+  return entry?.verdict || null;
+}
+
+// Rewrite a settlement line's "SETTLED HIT|MISS" prefix to agree with the deterministic re-grade, so
+// every surface that shows the raw text — chat grounding, an agent's recalled record, a user's own
+// history — reflects the real outcome instead of whatever the LLM judge first (mis)labelled. The
+// blob on Walrus is permanent and unchanged; only what we DISPLAY/recall is corrected. Non-settlement
+// text passes through untouched.
+export function normalizeSettlementText(text) {
+  const s = String(text || '');
+  if (!/^SETTLED\s+(HIT|MISS)\b/i.test(s)) return s;
+  const g = regradeFromText(s);
+  if (!g) return s;
+  const want = g === 'wrong' ? 'MISS' : 'HIT';
+  return s.replace(/^SETTLED\s+(HIT|MISS)\b/i, `SETTLED ${want}`);
 }
 
 // The agent scoreboard. Every model starts at 5 points; an exact-scoreline win is +1, a
@@ -240,8 +267,6 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
   for (const j of byMatch.values()) {
     const cand = candidates[j.c];
     const match = results[j.r];
-    const verdict = j.verdict;
-    const grade = j.grade || (verdict === 'hit' ? 'winner' : 'wrong');
     let prefixText = 'they said';
     if (/^AGENT\s+PREDICTED:?/i.test(cand.text)) {
       prefixText = 'AGENT PREDICTED';
@@ -250,10 +275,27 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
     }
 
     const cleanCandText = cand.text.replace(/^(AGENT|USER)\s+PREDICTED:?\s*/i, '');
+    const tail = `${match.home} ${match.hs}-${match.as} ${match.away} on ${match.date}`;
+    // Win/loss and grade are computed DETERMINISTICALLY from the final score, never from the LLM
+    // judge — which mis-graded ~29% of calls (e.g. a correct winner with the wrong scoreline marked
+    // a MISS, teaching agents to stop committing to scorelines). The judge's only job is matching a
+    // statement to a finished match that was stored before kickoff; the scoreboard itself is math.
+    const rg = regradeFromText(`"${cleanCandText}" — ${tail}.`);
+    const grade = rg || j.grade || (j.verdict === 'hit' ? 'winner' : 'wrong');
+    const verdict = grade === 'wrong' ? 'miss' : 'hit';
+    // A self-explanatory reason so the row teaches the rule on sight and on recall, instead of an
+    // LLM line that could contradict the deterministic grade.
+    const reason = rg
+      ? (grade === 'exact'
+          ? 'Exact scoreline — nailed it.'
+          : grade === 'winner'
+            ? 'Right winner — a hit even if the scoreline differed.'
+            : 'Wrong side called.')
+      : (j.reason || '');
     const text =
       `SETTLED ${verdict.toUpperCase()}: ${prefixText} "${cleanCandText}" — ` +
-      `${match.home} ${match.hs}-${match.as} ${match.away} on ${match.date}.` +
-      (j.reason ? ` ${j.reason}` : '');
+      `${tail}.` +
+      (reason ? ` ${reason}` : '');
     const at = new Date().toISOString();
     if (tierEnabled()) tierWrite(ns, text, { type: 'calibration', at }).catch(() => {});
     try {

@@ -28,7 +28,7 @@ import {
   markSeen,
   parseManualResult,
 } from './results.mjs';
-import { settleAll, computeRecord } from './settle.mjs';
+import { settleAll, computeRecord, verdictOf, normalizeSettlementText } from './settle.mjs';
 import { selfPredictDue, SELF_NS } from './pundit-self.mjs';
 import { startTelegram } from './telegram.mjs';
 import { tierEnabled, tierRecall, tierWrite } from './memtier.mjs';
@@ -151,8 +151,13 @@ const writeQueue = createWriteQueue({
 // Single durable write, serialized account-wide through the queue. The mirror entry is written by
 // the queue's onLanded once the blob lands (or as pending, which the retryPendingWrites sweep
 // later backfills). `at` lets a caller keep the mirror timestamp it already returned to a client.
-function durableWrite(ns, text, { at = new Date().toISOString(), source, verdict } = {}) {
-  return writeQueue.enqueue(ns, [text], { at, ...(source ? { source } : {}), ...(verdict ? { verdict } : {}) });
+function durableWrite(ns, text, { at = new Date().toISOString(), source, verdict, walrusNs } = {}) {
+  return writeQueue.enqueue(ns, [text], {
+    at,
+    ...(source ? { source } : {}),
+    ...(verdict ? { verdict } : {}),
+    ...(walrusNs ? { walrusNs } : {}),
+  });
 }
 
 // Last time each user was seen, so the away-digest knows what is "new to them".
@@ -198,20 +203,12 @@ async function updateDossierFlow(ns, handle, userMessage, reply, fact) {
   }
   if (!next || next.trim() === prev.trim()) return;
   const at = new Date().toISOString();
-  for (let attempt = 0; attempt <= 3; attempt++) {
-    try {
-      const r = await memwal.rememberAndWait(next, profileNsFor(handle), { timeoutMs: 120_000 });
-      appendLog('profile:' + ns, { text: next, blob_id: r?.blob_id || null, id: r?.id || null, at });
-      return;
-    } catch (e) {
-      if (attempt < 3) {
-        await new Promise((r) => setTimeout(r, (2 ** attempt) * 1000));
-      } else {
-        console.warn(`[dossier] all 4 attempts exhausted for ns=${ns}, marking pending:`, String(e?.message || e));
-        appendLog('profile:' + ns, { text: next, blob_id: null, id: null, at, pending: true });
-      }
-    }
-  }
+  // The dossier rebuild used to fire its own direct rememberAndWait on EVERY changed turn, racing the
+  // user's just-saved fact for the shared 30-req/min relayer budget and 429-ing it into a stuck
+  // "retrying" state. Route it through the same serialized/batched queue instead: one bulk call in
+  // flight account-wide, so a dossier write can no longer starve a live user save. It mirrors under
+  // 'profile:<ns>' but is stored in '<ns>-profile' on Walrus, and retryPendingWrites backs it up.
+  durableWrite('profile:' + ns, next, { at, walrusNs: profileNsFor(handle) });
 }
 
 // Dossier updates must apply in order: each version builds on the last. Without this, two quick turns
@@ -365,7 +362,10 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   // date for every hit, so the prompt can cite memories by date ("back on June 12...").
   const used = curateRecall(recallResults, 8).map((r) => {
     const m = (log[ns] || []).find((e) => e.text === r.text);
-    return { ...r, blob_id: r.blob_id || m?.blob_id || null, at: r.at || m?.at || null };
+    // Correct any mislabelled "SETTLED MISS/HIT" before it reaches the model AND the client, so the
+    // oracle never tells a user they lost a match they actually won. Matching to the mirror happens
+    // on the original text first; only the displayed/grounded text is normalized.
+    return { ...r, text: normalizeSettlementText(r.text), blob_id: r.blob_id || m?.blob_id || null, at: r.at || m?.at || null };
   });
 
   // Ground truth block: latest finals from the fixtures mirror plus whatever the shared
@@ -806,9 +806,16 @@ app.post('/api/memories', (req, res) => {
   const { handle } = req.body || {};
   if (!handle) return res.status(400).json({ error: 'handle is required' });
   const ns = nsFor(handle);
+  // Settlement rows show their deterministically re-graded label/verdict, so a user's own history
+  // never displays a correct call as a "SETTLED MISS" (the old LLM judge mislabelled ~29% of them).
+  const memories = (log[ns] || []).slice(0, 100).map((e) =>
+    e.source === 'settlement'
+      ? { ...e, text: normalizeSettlementText(e.text), verdict: verdictOf(e) }
+      : e
+  );
   res.json({
     namespace: ns,
-    memories: (log[ns] || []).slice(0, 100),
+    memories,
     record: computeRecord(log[ns]),
     latency: { total_ms: msSince(totalStart) },
   });
@@ -830,12 +837,16 @@ app.post('/api/recall-memory', rateLimit, async (req, res) => {
     if (!mem) return res.status(404).json({ error: 'memory not found for this handle' });
 
     const record = computeRecord(entries);
+    // Deterministic verdict + corrected text, so a right-winner/wrong-scoreline call is credited as a
+    // HIT here too — never roasted as a miss off a stale LLM label.
+    const memVerdict = mem.source === 'settlement' ? verdictOf(mem) : mem.verdict || null;
+    const memText = mem.source === 'settlement' ? normalizeSettlementText(mem.text) : mem.text;
     const when = mem.at
       ? new Date(mem.at).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
       : 'a while back';
     const verdictNote =
       mem.source === 'settlement'
-        ? mem.verdict === 'hit'
+        ? memVerdict === 'hit'
           ? 'This one already SETTLED as a HIT — give brief, insufferably smug credit.'
           : 'This one already SETTLED as a MISS — roast it, leaning on the real score in the memory text.'
         : mem.source === 'panel'
@@ -849,7 +860,7 @@ app.post('/api/recall-memory', rateLimit, async (req, res) => {
       'Two or three punchy sentences. Plain text — no markdown, no lists, no preamble. Never invent details beyond the memory ' +
       'text and the record below.';
     const user =
-      `The memory (stored ${when}${mem.blob_id ? `, Walrus blob ${mem.blob_id}` : ''}):\n"${mem.text}"\n\n` +
+      `The memory (stored ${when}${mem.blob_id ? `, Walrus blob ${mem.blob_id}` : ''}):\n"${memText}"\n\n` +
       `Their authoritative settled record is ${record.hits}-${record.misses} (${record.settled} settled). Now react.`;
 
     const reply = (await llmChat([
@@ -859,7 +870,7 @@ app.post('/api/recall-memory', rateLimit, async (req, res) => {
 
     res.json({
       reply,
-      memory: { text: mem.text, at: mem.at || null, blob_id: mem.blob_id || null, source: mem.source || null, verdict: mem.verdict || null },
+      memory: { text: memText, at: mem.at || null, blob_id: mem.blob_id || null, source: mem.source || null, verdict: memVerdict },
       latency: { total_ms: msSince(totalStart) },
     });
   } catch (e) {

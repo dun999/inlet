@@ -70,9 +70,14 @@ export function createWriteQueue({
       error: null,
     }));
     jobs.set(jobId, { ns, items, created: Date.now() });
+    // `ns` is the mirror key the lifecycle callbacks see; `walrusNs` is the namespace the relayer
+    // actually writes to. They match for normal memories, but dossiers mirror under 'profile:<ns>'
+    // while living in '<ns>-profile' on Walrus — so the queue can serialize dossier writes with
+    // everyone else's (killing the cross-write 429 contention) without conflating the two.
+    const walrusNs = meta.walrusNs || ns;
     for (const item of items) {
       depth += 1;
-      buffer.push({ ns, meta, item });
+      buffer.push({ ns, walrusNs, meta, item });
       try {
         onEnqueue?.({ ns, item, meta });
       } catch {
@@ -114,7 +119,7 @@ export function createWriteQueue({
   async function writeAsyncBatch(batch) {
     let jobIds;
     try {
-      const acc = await memwal.rememberBulkAsync(batch.map((b) => ({ text: b.item.text, namespace: b.ns })));
+      const acc = await memwal.rememberBulkAsync(batch.map((b) => ({ text: b.item.text, namespace: b.walrusNs })));
       jobIds = acc?.job_ids || [];
     } catch (e) {
       if (isUnsupported(e)) {
@@ -170,7 +175,7 @@ export function createWriteQueue({
   async function writeBulkBlocking(batch) {
     try {
       const res = await memwal.rememberBulkAndWait(
-        batch.map((b) => ({ text: b.item.text, namespace: b.ns })),
+        batch.map((b) => ({ text: b.item.text, namespace: b.walrusNs })),
         { timeoutMs }
       );
       const results = res?.results || [];
@@ -193,7 +198,7 @@ export function createWriteQueue({
   // Fallback B: single durable write.
   async function writeOne(b) {
     try {
-      const r = await memwal.rememberAndWait(b.item.text, b.ns, { timeoutMs });
+      const r = await memwal.rememberAndWait(b.item.text, b.walrusNs, { timeoutMs });
       if (r?.blob_id) settle(b, { blob_id: r.blob_id, id: r.id, status: 'stored', pending: false });
       else settle(b, { id: r?.id || null, status: 'pending', pending: true });
     } catch (e) {

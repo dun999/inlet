@@ -201,6 +201,24 @@ astro-dev-toolbar { display: none !important; }
 
 .inlet__railcap { font-size: 0.78rem; color: var(--fg-secondary); margin-bottom: 0.9rem; }
 
+/* How-scored legend: makes the outcome-based grading explicit so a no-scoreline winner reads as a
+   hit and a right-winner/wrong-score call is never mistaken for a loss. */
+.inlet__scorekey {
+  display: flex; flex-direction: column; gap: 0.28rem;
+  font-family: var(--font-body); font-size: 0.72rem; line-height: 1.35;
+  color: var(--fg-secondary);
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 0.55rem 0.7rem; margin-bottom: 0.9rem;
+}
+.inlet__scorekey-h {
+  font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.06em;
+  font-size: 0.68rem; color: var(--fg-primary); margin-bottom: 0.1rem;
+}
+.inlet__scorekey b { font-family: var(--font-display); letter-spacing: 0.03em; }
+.inlet__sk-hit { color: var(--grn); }
+.inlet__sk-exact { color: var(--gold); }
+.inlet__sk-miss { color: var(--red); }
+
 .inlet__mems { flex: 1; overflow-y: auto; }
 .inlet__mem { padding: 0.6rem 0; border-bottom: 1px solid var(--border); }
 .inlet__mem:last-child { border-bottom: none; }
