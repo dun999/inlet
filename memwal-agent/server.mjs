@@ -1253,6 +1253,24 @@ app.post('/api/admin/poll-results', adminOnly, async (req, res) => {
   }
 });
 
+// Rebuild a namespace's relayer search index straight from its durable Walrus blobs: the relayer
+// re-downloads the owned blobs, SEAL-decrypts, re-embeds, and reinserts the vectors. This is the
+// recovery path if the index is ever lost or rebuilt — recall keeps working because the source of
+// truth is Walrus, not the index. Demoable: it proves an agent's whole learning record (or any
+// user's memories) can be reconstructed from Walrus alone. Returns { restored, skipped, total }.
+app.post('/api/admin/restore', adminOnly, async (req, res) => {
+  try {
+    const ns = String(req.body?.namespace || '').trim();
+    if (!ns) return res.status(400).json({ error: 'namespace is required' });
+    const raw = Number(req.body?.limit);
+    const limit = Number.isFinite(raw) ? Math.max(1, Math.min(200, Math.trunc(raw))) : 50;
+    const r = await memwal.restore(ns, limit);
+    res.json({ namespace: ns, restored: r?.restored ?? 0, skipped: r?.skipped ?? 0, total: r?.total ?? 0, owner: r?.owner });
+  } catch (e) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
 // --- Background watcher: real results land on Walrus and settle predictions on their own,
 // every ~30 minutes during the tournament. ---
 if (process.env.AUTO_POLL !== '0') {
