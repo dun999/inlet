@@ -54,14 +54,42 @@ export function computeRecord(entries = []) {
 // scoreline as "exact", a right winner with the wrong score as "winner", and a wrong call as
 // "wrong" — and it FIXES picks the LLM judge mis-graded (incl. legacy rows frozen on Walrus that
 // the old judge wrongly marked MISS for a correct winner), all without rewriting the blob.
+// Which side did the prediction pick to WIN? The default is "the team named first" ("Spain to beat
+// Saudi", "Spain 2-0 Saudi"). But loss / passive framing INVERTS that — "Saudi to LOSE to Spain",
+// "Saudi BEATEN BY Spain", "Saudi to FALL to Spain" all pick Spain — so we read the clause between the
+// two teams and flip when the first-named team is framed as the loser. A bare negated win with no
+// opponent-as-winner ("Spain won't win") is genuinely ambiguous (draw or loss?) and returns null so
+// the caller defers rather than guessing wrong.
+const LOSE_VERB = /\b(lose|loses|lost|losing|fall|falls|fell|falling|beaten|defeated|bow(?:s|ed|ing)?\s+out|crash(?:es|ed|ing)?\s+out|knocked\s+out|eliminated|edged\s+out|go(?:es|ing)?\s+down|going\s+down)\b/;
+const WIN_VERB = /\b(beat|beats|beating|defeat|defeats|defeating|win|wins|winning|edge|edges|edging|down|downs|sees?\s+off|overcome|overcomes|sink|sinks|to\s+beat|to\s+win|over|past|sees?\s+past)\b/;
+const NEG_WIN = /\b(?:wo|will|do|does|did|ca|could|wouldn|can)?n'?t\s+(?:win|beat)\b|\b(?:will\s+not|cannot|can\s+not)\s+(?:win|beat)\b/;
 const TEAM_OF = (pred, home, away) => {
   const hi = pred.indexOf(home.toLowerCase());
   const ai = pred.indexOf(away.toLowerCase());
   if (hi === -1 && ai === -1) return null;
   if (hi === -1) return 'away';
   if (ai === -1) return 'home';
-  return hi <= ai ? 'home' : 'away'; // the team named first is the predicted winner
+  const firstTeam = hi <= ai ? 'home' : 'away';
+  const other = firstTeam === 'home' ? 'away' : 'home';
+  const span = pred.slice(Math.min(hi, ai), Math.max(hi, ai)); // the clause linking the two teams
+  // "Spain won't win against Saudi" — could be a draw or a Saudi win. Ambiguous → defer to caller.
+  if (NEG_WIN.test(span) && !LOSE_VERB.test(span)) return null;
+  // First-named team framed as the loser (and not also as the winner) → the pick is the other team.
+  if (LOSE_VERB.test(span) && !WIN_VERB.test(span)) return other;
+  return firstTeam;
 };
+
+// Statements that are NOT a single-match winner/draw call and must never be settled by one finished
+// match: tournament-outcome and group-advancement claims ("X will win the World Cup", "X and Y will
+// advance from Group B", "top scorer", "reach the final"). These resolve only from final standings the
+// system doesn't track, so the LLM judge matching them to a lone match produced false HITs (e.g.
+// "Switzerland and Canada will advance" stamped HIT off one 4-1 win). Single-match picks ("X to beat
+// Y", "X wins 2-0") are unaffected.
+const UNSETTLEABLE =
+  /\b(advance|advances|advancing|advancement|qualif(?:y|ies|ying)|progress(?:es|ing)?\s+from|go(?:es|ing)?\s+through|top\s+scorer|golden\s+boot|win\s+(?:the\s+)?(?:group|world\s+cup|tournament|title|trophy)|finish(?:es)?\s+(?:top|first|in\s+the\s+top)|top\s+of\s+(?:the\s+)?group|reach(?:es|ing)?\s+the\s+(?:final|semi|quarter|knockout|last\s+\d+)|win\s+their\s+group)\b/i;
+function isUnsettleableCall(text) {
+  return UNSETTLEABLE.test(String(text || ''));
+}
 export function regradeFromText(text) {
   const s = String(text || '');
   // The structured score tail (— home hs-as away on date) always follows the prediction's CLOSING
@@ -77,7 +105,7 @@ export function regradeFromText(text) {
   const home = m[1].replace(/^\s*[—–-]\s*/, '').trim(), hs = +m[2], as = +m[3], away = m[4].trim();
   const pred = (quoted ? quoted[1] : s).toLowerCase();
   const actual = hs > as ? 'home' : as > hs ? 'away' : 'draw';
-  const drawCall = /\b(draw|tie|tied|level|all square|stalemate|share the spoils|honours even)\b/.test(pred);
+  const drawCall = /\b(draw|tie|tied|level|all square|stalemate|deadlock|goalless|share the (spoils|points)|split the points|points apiece|honours? even)\b/.test(pred);
   const predWinner = drawCall ? 'draw' : TEAM_OF(pred, home, away);
   if (!predWinner) return null; // can't identify the call — let the caller fall back
   if (predWinner !== actual) return 'wrong';
@@ -248,7 +276,7 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
   const doneMatches = new Set((state.settledMatches || {})[ns] || []);
   results = results.filter((m) => !doneMatches.has(matchKey(m)));
   const candidates = entries
-    .filter((e) => e && e.text && !e.source && !settledHashes.has(hashOf(e.text)))
+    .filter((e) => e && e.text && !e.source && !settledHashes.has(hashOf(e.text)) && !isUnsettleableCall(e.text))
     .slice(0, 30);
   if (!candidates.length || !results.length) return [];
 
