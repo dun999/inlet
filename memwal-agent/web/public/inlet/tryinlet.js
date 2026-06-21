@@ -145,7 +145,7 @@
       return { agents: [
         { slug: 'opus', label: 'Claude Opus 4.6', model: 'claude-opus-4-6', maker: 'Anthropic', blurb: 'The heavyweight of Anthropic\'s Claude family — deep reasoning over fast instinct.', points: 8.5, grade: 'A', streak: 4, exact: 2, wr: 80, hits: 4, misses: 1, settled: 5, picks: 6, nextPick: 'Spain to beat Saudi Arabia 3-1' },
         { slug: 'sonnet', label: 'Claude Sonnet 4.6', model: 'claude-sonnet-4-6', maker: 'Anthropic', blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse.', points: 6.5, grade: 'B', streak: 2, exact: 1, wr: 67, hits: 4, misses: 2, settled: 6, picks: 7, nextPick: 'Spain to win over Saudi Arabia' },
-        { slug: 'pro', label: 'DeepSeek V4 Pro', model: 'deepseek-v4-pro', maker: 'DeepSeek', blurb: 'DeepSeek\'s heavyweight — reasons hard before committing, the deliberate counterpart to V4 Flash.', points: 5.5, grade: 'C', streak: 1, exact: 1, wr: 60, hits: 3, misses: 2, settled: 5, picks: 6, nextPick: 'Spain by two clear goals' },
+        { slug: 'pro', label: 'DeepSeek V3.1', model: 'deepseek-v3.1', maker: 'DeepSeek', blurb: 'DeepSeek\'s flagship V3.1 — a strong, decisive model that commits to a clean call, the heavyweight counterpart to V4 Flash.', points: 5.5, grade: 'C', streak: 1, exact: 1, wr: 60, hits: 3, misses: 2, settled: 5, picks: 6, nextPick: 'Spain by two clear goals' },
         { slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek', blurb: 'DeepSeek\'s lightweight speed model — quick, cheap, instinctive calls.', points: 3.0, grade: 'D', streak: 0, exact: 0, wr: 50, hits: 2, misses: 2, settled: 4, picks: 5, nextPick: 'Saudi Arabia to spring an upset' },
       ] };
     }

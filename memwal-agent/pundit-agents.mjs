@@ -34,8 +34,8 @@ export const AGENT_MODELS = [
     blurb: 'Anthropic\'s balanced Claude — fast and sharp, the everyday workhorse that trades a little of Opus\'s depth for speed.',
   },
   {
-    slug: 'pro', label: 'DeepSeek V4 Pro', model: 'deepseek-v4-pro', maker: 'DeepSeek',
-    blurb: 'DeepSeek\'s heavyweight — it reasons hard before committing, the deliberate counterpart to the quick V4 Flash.',
+    slug: 'pro', label: 'DeepSeek V3.1', model: 'deepseek-v3.1', maker: 'DeepSeek',
+    blurb: 'DeepSeek\'s flagship V3.1 — a strong, decisive model that commits to a clean call, the heavyweight counterpart to the quick V4 Flash.',
   },
   {
     slug: 'flash', label: 'DeepSeek V4 Flash', model: 'deepseek-v4-flash', maker: 'DeepSeek',
@@ -71,7 +71,26 @@ const systemFor = (label) =>
   `written plainly (like "on 11 June"), never in bracket form and never an invented date.\n` +
   `Reply with EXACTLY ONE sentence: a clear, settleable pick for this match (a winner or a draw; a ` +
   `scoreline only if confident) followed by a brief reason. First person, plain text, no markdown, ` +
-  `no hedging into both outcomes.`;
+  `no hedging into both outcomes. Output ONLY that final pick sentence — do NOT restate the task, ` +
+  `do NOT narrate your reasoning or list your past picks, do NOT think out loud.`;
+
+// Reasoning-style models (notably V4 Pro) sometimes narrate their working into the answer
+// ("We are asked to make a pick… We have one past pick…") and can even be cut off mid-thought before
+// the actual call. Keep only the pick: strip any think-tags, then from a multi-sentence answer take
+// the last sentence that reads like a settleable call, dropping the meta-reasoning preamble. A clean
+// one-sentence pick from the other models passes through untouched.
+function cleanPick(text) {
+  const t = String(text || '').replace(/<\/?think>/gi, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  const sentences = t.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length <= 1) return t;
+  const isMeta = (s) => /^(we are asked|we have|we must|we need|let me|okay|ok[,.]|so[,.]|now[,.]|first[,.]|looking at|given|the (match|task)|considering)/i.test(s);
+  const isPick = (s) => /\b(win|wins|beat|beats|edge|edges|draw|defeat|defeats|over|nil|advance|take it|to take|\d\s*[-–]\s*\d)\b/i.test(s);
+  const calls = sentences.filter((s) => !isMeta(s) && isPick(s));
+  if (calls.length) return calls[calls.length - 1];
+  const nonMeta = sentences.filter((s) => !isMeta(s));
+  return (nonMeta.length ? nonMeta : sentences).join(' ').trim();
+}
 
 // The single soonest not-yet-started fixture with enough lead — the one match all four models call.
 export function nextFixture() {
@@ -148,6 +167,7 @@ async function makePickInner({ memwal, log, appendLog, enqueueWrite, am, m, stat
     console.warn(`[agent:${am.slug}] LLM failed:`, String(e?.message || e).slice(0, 120));
     return null;
   }
+  pick = cleanPick(pick);
   if (!pick) return null;
   // "AGENT PREDICTED:" is the prefix the settler recognises; stored with NO source so it stays a
   // settlement candidate. The write is serialized through the shared queue.
@@ -271,6 +291,6 @@ export function resolveAgentAlias(text) {
   if (/\bopus\b/.test(t)) return bySlug.get('opus');
   if (/\bsonnet\b/.test(t)) return bySlug.get('sonnet');
   if (/\bflash\b|\bv4[\s-]*flash\b/.test(t)) return bySlug.get('flash');
-  if (/\bpro\b|\bv4[\s-]*pro\b|deepseek\s*v4|deepseek\s*r1|\br1\b/.test(t)) return bySlug.get('pro');
+  if (/\bpro\b|\bv3(?:\.\d)?\b|deepseek\s*v3|\bv4[\s-]*pro\b|deepseek\s*v4|deepseek\s*r1|\br1\b/.test(t)) return bySlug.get('pro');
   return null;
 }

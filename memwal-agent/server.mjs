@@ -442,6 +442,11 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
     reply = raw.slice(0, memoryMatch.index);
     const ex = (memoryMatch[2] || '').trim();
     toStore = ex && !/^NONE[.!?,\s;:)]*$/i.test(ex) ? ex : null;
+    // A user's namespace records only what the USER said or predicted. The oracle often volunteers
+    // its own match calls and tags them "AGENT PREDICTED:"; storing those here pollutes a new user's
+    // history and — once settled — their win/loss record with predictions they never made. inlet's
+    // own tracked record comes from the scheduled self-agent, not chat, so drop these outright.
+    if (toStore && /^AGENT\s+PREDICTED\b/i.test(toStore)) toStore = null;
   }
   // Fallback: no memory from the LLM marker. If the conversation has substantive content,
   // queue a background extraction with the cheap model so it's never silently lost.
