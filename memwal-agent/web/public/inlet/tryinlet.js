@@ -492,21 +492,41 @@
       }
       if (out.stored && out.stored.blob_id) { const sv = addSaved(userNode, ''); sv.innerHTML = 'Saved to Walrus · ' + blobChip(out.stored.blob_id); }
       else if (out.store_pending) {
-        const savedNote = addSaved(userNode, 'Saving to Walrus…');
-        let tries = 0;
-        const check = async () => {
-          tries += 1;
-          refreshMemory(); renderProfile();
+        // The durable Walrus write runs in the background and can land after the auto-poll gives up
+        // (relayer can be slow). Keep a tiny ↻ recheck button so the user can re-query the blob status
+        // any time WITHOUT reloading — the chat session stays exactly as is.
+        const savedNote = addSaved(userNode, '');
+        const statusText = document.createElement('span');
+        statusText.textContent = 'Saving to Walrus… ';
+        const reBtn = document.createElement('button');
+        reBtn.type = 'button'; reBtn.className = 'inlet__recheck'; reBtn.title = 'Check Walrus blob status'; reBtn.textContent = '↻';
+        savedNote.textContent = ''; savedNote.appendChild(statusText); savedNote.appendChild(reBtn);
+        // Poll once: if the blob has landed, swap the whole note for the receipt and refresh the tab.
+        const checkOnce = async () => {
           try {
             const mm = await api('/memories', { handle: S.handle });
             const mine = out.stored_at
               ? (mm.memories || []).find(function (m) { return m.at === out.stored_at; })
               : (mm.memories || [])[0];
-            if (mine && mine.blob_id) { savedNote.innerHTML = 'Saved to Walrus · ' + blobChip(mine.blob_id); return; }
+            if (mine && mine.blob_id) { savedNote.innerHTML = 'Saved to Walrus · ' + blobChip(mine.blob_id); refreshMemory(); renderProfile(); return true; }
           } catch (e) { /* keep the note as is */ }
-          if (tries < 5) setTimeout(check, 30000);
-          else savedNote.textContent = 'Queued for Walrus — retrying in the background';
+          return false;
         };
+        let tries = 0;
+        const check = async () => {
+          tries += 1;
+          refreshMemory(); renderProfile();
+          if (await checkOnce()) return;
+          if (tries < 5) setTimeout(check, 30000);
+          else statusText.textContent = 'Queued for Walrus — retrying in the background. ';
+        };
+        reBtn.addEventListener('click', async () => {
+          if (reBtn.disabled) return;
+          reBtn.disabled = true;
+          statusText.textContent = 'Checking… ';
+          const landed = await checkOnce();
+          if (!landed) { statusText.textContent = 'Still queued — give it a moment, then check again. '; reBtn.disabled = false; }
+        });
         setTimeout(check, 24000);
       }
       refreshMemory(); renderProfile();
