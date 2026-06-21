@@ -5,7 +5,7 @@ body { overflow-x: clip; }
 .tryhead { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; margin-bottom: 0.4rem; }
 .tryhead h1 { margin-bottom: 0; }
 .tryhead__who { font-size: 0.85rem; color: var(--fg-secondary); white-space: nowrap; }
-.tryhead__sub { font-size: 0.9rem; color: var(--fg-secondary); margin-bottom: 1.25rem; max-width: 46rem; }
+.tryhead__sub { font-size: 0.9rem; color: var(--fg-secondary); margin-bottom: 0.8rem; max-width: 46rem; }
 
 .inlet { margin: 0; }
 /* Elegant, slim scrollbars for every scroll area inside the app (lists, panels, sheets). */
@@ -58,7 +58,7 @@ body { overflow-x: clip; }
   /* Size the shelf to the space left under the header so the PAGE itself never scrolls —
      each card scrolls its own content instead. The subtrahend is the header + dots band. */
   display: flex; flex-direction: column; gap: 0.9rem;
-  height: clamp(380px, calc(100dvh - 30rem), 620px);
+  height: clamp(440px, calc(100dvh - 21rem), 820px);
   width: 100vw; margin-left: calc(50% - 50vw);
 }
 .stagewrap { position: relative; flex: 1; min-height: 0; }
@@ -525,7 +525,7 @@ body { background: var(--paper); color: var(--ink); font-family: var(--font-body
 .tryhead { align-items: center; padding-bottom: 0.2rem; margin-bottom: 0.7rem; }
 .tryhead h1 {
   font-family: var(--font-display); font-weight: 700;
-  font-size: clamp(3rem, 7vw, 5.2rem); line-height: 1;
+  font-size: clamp(2.3rem, 5vw, 3.6rem); line-height: 1;
   letter-spacing: -0.03em; text-transform: none; color: var(--ink);
 }
 /* Elegant identity pill: a coloured monogram, the name, and a soft Switch chip. */
@@ -581,7 +581,7 @@ body { background: var(--paper); color: var(--ink); font-family: var(--font-body
 .inlet__today {
   font-family: var(--font-body); letter-spacing: -0.01em;
   font-size: 0.85rem; color: var(--ink-2); background: var(--elev);
-  padding: 0.6rem 0.95rem; border-radius: 10px; margin: 0 0 1.2rem;
+  padding: 0.55rem 0.95rem; border-radius: 10px; margin: 0 0 0.75rem;
   border: 1px solid var(--line);
 }
 .inlet__today b { color: var(--ink); font-weight: 600; }
