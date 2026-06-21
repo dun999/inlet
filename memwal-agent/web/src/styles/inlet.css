@@ -119,6 +119,15 @@ astro-dev-toolbar { display: none !important; }
   will-change: transform, opacity;
 }
 .ilcard.is-active { box-shadow: 0 22px 60px rgba(0, 0, 0, 0.16); }
+/* When a card becomes the main one, its content rises and fades in. Scoped to the body so it
+   never fights the inline transform the coverflow sets on the card itself. */
+.ilcard.is-active .ilcard__body { animation: ilCardIn .42s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes ilCardIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .ilcard.is-active .ilcard__body { animation: none; } }
+/* Peeking cards behind the active one are backdrop only — you can click the card to bring it
+   forward (the click hits the card frame), but its inner controls and scroll areas stay inert
+   so you never accidentally type, scroll, or tap a button on a dimmed background card. */
+.ilcard:not(.is-active) .ilcard__body { pointer-events: none; user-select: none; }
 @media (min-width: 980px) { .ilcard { width: min(1080px, 70%); } }
 .ilcard__head {
   flex: none; display: flex; align-items: center; justify-content: space-between; gap: 0.7rem;
@@ -190,9 +199,11 @@ astro-dev-toolbar { display: none !important; }
 .inlet__memtext { font-size: 0.9rem; }
 .inlet__memmeta { margin-top: 0.3rem; font-size: 0.75rem; color: var(--fg-secondary); }
 /* "Recall" — make inlet react to this one memory. Quiet until hovered. */
-.inlet__recall { margin-left: 0.5rem; font: inherit; font-size: 0.72rem; line-height: 1.4; padding: 0 0.4rem; cursor: pointer;
-  background: transparent; color: var(--fg-secondary); border: 1px solid var(--border); border-radius: 3px; }
-.inlet__recall:hover { color: var(--fg); border-color: var(--fg-secondary); }
+.inlet .inlet__recall { margin-left: 0.5rem; vertical-align: middle; cursor: pointer;
+  font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.58rem; font-weight: 600; line-height: 1;
+  padding: 0.32rem 0.55rem; background: transparent; color: var(--ink-2);
+  border: 1px solid var(--line); border-radius: 6px; transition: background .15s ease, color .15s ease, border-color .15s ease; }
+.inlet .inlet__recall:hover { opacity: 1; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); border-color: var(--line-2); }
 .inlet__memreact { display: none; }
 .inlet__memreact.on { display: block; margin-top: 0.45rem; padding: 0.5rem 0.6rem; font-size: 0.85rem; line-height: 1.45;
   border-left: 2px solid var(--fg-secondary); background: var(--bg-elev, rgba(127,127,127,0.06)); border-radius: 0 4px 4px 0; }
@@ -364,45 +375,59 @@ a.inlet__blob:hover { color: var(--fg); border-bottom-color: var(--fg-secondary)
 .inlet__lbrow.me .rk, .inlet__lbrow.me .nm, .inlet__lbrow.me .wl { font-weight: 700; color: var(--ink); }
 
 /* Record card: Players ⇄ AI Models segmented toggle + scrollable panel area. */
-.inlet__lbtabs { display: inline-flex; gap: 2px; padding: 3px; margin-bottom: 0.7rem; border-radius: 10px;
+.inlet__lbtabs { display: inline-flex; gap: 4px; padding: 5px; margin-bottom: 0.85rem; border-radius: 13px;
   background: color-mix(in srgb, var(--ink) 7%, transparent); flex: 0 0 auto; }
-.inlet .inlet__lbtab { font-family: var(--font-display); font-weight: 590; font-size: 0.82rem; letter-spacing: 0.01em; padding: 0.35rem 0.9rem;
-  border: none; border-radius: 8px; background: transparent; color: var(--ink-2); cursor: pointer; transition: background .15s ease, color .15s ease; }
+.inlet .inlet__lbtab { font-family: var(--font-display); font-weight: 600; font-size: 0.92rem; letter-spacing: 0.01em; padding: 0.78rem 1.3rem;
+  border: none; border-radius: 9px; background: transparent; color: var(--ink-2); cursor: pointer; transition: background .15s ease, color .15s ease; }
 .inlet .inlet__lbtab:hover { opacity: 1; background: transparent; color: var(--ink); }
 .inlet .inlet__lbtab.is-on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
 .inlet__lbscroll { flex: 1; min-height: 0; overflow-y: auto; }
 .inlet__lbpanel.is-on { display: block; }
 .inlet__lbpanel[hidden] { display: none; }
 
-/* Agent board — four named AI models, win-rate only; a row opens the model's full card. */
-.inlet__agents { padding: 0 2px; }
+/* Agent board — four named AI models in the same visual language as the group cards:
+   a bordered list of rows that each open a sliding detail with stat boxes. */
+.inlet__agents { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line); border-radius: 14px; padding: 4px; background: var(--card); }
 .inlet .inlet__agentrow {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: baseline; width: 100%;
-  column-gap: 0.7rem; padding: 0.6rem 0.6rem; border: none; border-radius: 0; border-bottom: 1px solid var(--line);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; width: 100%;
+  column-gap: 0.7rem; padding: 0.6rem 0.7rem; border: none; border-radius: 8px;
   background: transparent; text-align: left; cursor: pointer; transition: background .15s ease; font: inherit; color: var(--ink);
 }
-.inlet .inlet__agentrow:last-of-type { border-bottom: none; }
-.inlet .inlet__agentrow:hover { opacity: 1; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.inlet__agentrow .nm { font-family: var(--font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inlet__agentrow .wr { font-family: var(--font-display); letter-spacing: 0.03em; color: var(--ink); }
-.inlet__agentrow .ct { font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-2); white-space: nowrap; }
-.inlet__agentrow .go { color: var(--ink-2); align-self: center; }
+.inlet .inlet__agentrow:hover { opacity: 1; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.inlet__agentrow .nm { font-family: var(--font-body); font-size: 1.02rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inlet__agentrow .wr { font-family: var(--font-display); font-size: 0.82rem; letter-spacing: 0.03em; color: var(--ink-2); white-space: nowrap; }
+.inlet__agentrow .ct { display: none; }
+.inlet__agentrow .go { font-family: var(--font-display); color: var(--gold); opacity: 0; transition: opacity .15s; }
+.inlet .inlet__agentrow:hover .go { opacity: 1; }
 
-/* The highlighted model card (opens in place of the list). */
-.inlet .inlet__agentback { font-family: var(--font-display); font-weight: 500; font-size: 0.8rem; color: var(--ink-2); background: transparent;
-  border: none; border-radius: 0; padding: 0.2rem 0; margin-bottom: 0.5rem; cursor: pointer; }
-.inlet .inlet__agentback:hover { opacity: 1; background: transparent; color: var(--ink); }
-.inlet__agentcard { border: 1px solid var(--line); border-radius: 12px; padding: 1rem 1.1rem;
-  background: color-mix(in srgb, var(--ink) 4%, transparent); }
-.inlet__agentname { font-family: var(--font-display); font-size: 1.25rem; line-height: 1.1; color: var(--ink); }
-.inlet__agentmaker { font-family: var(--font-mono); font-size: 0.74rem; color: var(--ink-2); margin-top: 0.2rem; }
-.inlet__agentstats { display: flex; gap: 1.4rem; margin: 0.9rem 0; }
-.inlet__agentstats .st { display: flex; flex-direction: column; }
-.inlet__agentstats .v { font-family: var(--font-display); font-size: 1.35rem; line-height: 1; color: var(--ink); }
-.inlet__agentstats .k { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-2); margin-top: 0.25rem; }
+/* The highlighted model card opens as a full-screen modal anchored at the app root (outside the
+   transformed coverflow), exactly like the persona detail — so it covers the whole main screen
+   and is never clipped by a card's overflow. [hidden] MUST win over display:flex. */
+.agentmodal { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; padding: 1.5rem;
+  background: color-mix(in srgb, var(--paper) 48%, transparent); backdrop-filter: blur(16px) saturate(1.1); -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  opacity: 0; transition: opacity .3s ease; }
+.agentmodal[hidden] { display: none; }
+.agentmodal.open { opacity: 1; }
+.agentmodal__frame { position: relative; width: min(560px, 94%); max-height: 86vh; display: flex; }
+.agentmodal__panel { width: 100%; max-height: 86vh; overflow-y: auto;
+  background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 1.9rem 2rem 2rem;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.34);
+  transform: scale(.95); opacity: 0; transition: transform .34s cubic-bezier(.32, .72, 0, 1), opacity .34s ease; }
+.agentmodal.open .agentmodal__panel { transform: scale(1); opacity: 1; }
+.inlet .agentmodal__close { position: absolute; top: 0.85rem; right: 0.9rem; z-index: 2;
+  width: 2.1rem; height: 2.1rem; border-radius: 50%; border: 1px solid var(--line); background: var(--card); color: var(--ink-2);
+  font-size: 1.15rem; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0; }
+.inlet .agentmodal__close:hover { color: var(--ink); border-color: var(--line-2); background: var(--card); opacity: 1; }
+.inlet__agentcard { display: block; }
+.inlet__agentname { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.02em; font-size: 1.6rem; line-height: 1; color: var(--ink); padding-right: 2rem; }
+.inlet__agentmaker { font-family: var(--font-body); font-size: 0.82rem; color: var(--ink-2); margin-top: 0.25rem; }
+.inlet__agentstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; margin: 0.9rem 0 1rem; }
+.inlet__agentstats .st { border: 1px solid var(--line); border-radius: 5px; padding: 0.5rem; text-align: center; }
+.inlet__agentstats .v { display: block; font-family: var(--font-display); font-size: 1.4rem; line-height: 1; color: var(--ink); }
+.inlet__agentstats .k { display: block; font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.62rem; color: var(--ink-2); margin-top: 0.25rem; }
 .inlet__agentblurb { font-size: 0.86rem; line-height: 1.5; color: var(--fg-secondary); margin-bottom: 0.9rem; }
-.inlet__agenthistlabel { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.04em;
-  font-size: 0.7rem; color: var(--ink-2); margin-bottom: 0.3rem; }
+.inlet__agenthistlabel { font-family: var(--font-display); text-transform: uppercase; letter-spacing: 0.05em;
+  font-size: 0.72rem; color: var(--ink-2); margin: 0.7rem 0 0.4rem; }
 .inlet__agenthist .h { font-size: 0.82rem; padding: 0.4rem 0; border-bottom: 1px solid var(--line); }
 .inlet__agenthist .h:last-child { border-bottom: none; }
 .inlet__agenthist .inlet__memmeta { margin-top: 0.25rem; font-size: 0.72rem; color: var(--fg-secondary); }

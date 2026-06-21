@@ -12,6 +12,7 @@ import MemoryCard from '../../../components/inlet/MemoryCard.astro';
 import PersonaCard from '../../../components/inlet/PersonaCard.astro';
 import RecordCard from '../../../components/inlet/RecordCard.astro';
 import PersonaDetail from '../../../components/inlet/PersonaDetail.astro';
+import AgentDetail from '../../../components/inlet/AgentDetail.astro';
 ---
 
 <Base title="Try Inlet" description="Try Inlet, a World Cup 2026 prediction agent with persistent memory on Walrus.">
@@ -101,6 +102,9 @@ import PersonaDetail from '../../../components/inlet/PersonaDetail.astro';
     <!-- Persona detail: a full-screen modal anchored at the app root (outside the transformed
          shelf) so its blur covers the whole main screen, not just one card. -->
     <PersonaDetail />
+
+    <!-- AI-model detail modal: like PersonaDetail, anchored outside the coverflow. -->
+    <AgentDetail />
   </div></div>
 
   <script is:inline src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>

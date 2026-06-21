@@ -562,7 +562,7 @@
         h += esc(m.text) + '</div><div class="inlet__memmeta">';
         if (m.blob_id) h += blobChip(m.blob_id);
         if (m.at) h += (m.blob_id ? ' · ' : '') + esc(new Date(m.at).toLocaleString());
-        h += '<button class="inlet__recall" onclick="recallMemory(' + i + ')" title="Make inlet react to this memory">↩ Recall</button>';
+        h += '<button class="inlet__recall" onclick="recallMemory(' + i + ')" title="Make inlet react to this memory">Recall</button>';
         if (m.text.includes('SETTLED MISS') && m.text.includes('AGENT') && m.blob_id) {
           h += '<button class="ghost tiny" style="margin-left:8px; border:1px solid var(--danger); color:var(--danger); font-weight:bold;" onclick="pullReceipt(\'' + esc(m.blob_id) + '\')">🧾 Pull Walrus Receipt</button>';
         }
@@ -668,18 +668,21 @@
       el.innerHTML = '<span class="inlet__muted">Could not load models: ' + esc(e.message) + '</span>';
     }
   }
-  // The highlighted model card — replaces the list until you go back.
+  // The highlighted model card opens as a full-screen modal over a blurred backdrop, anchored
+  // outside the coverflow (like the persona detail) so it is never clipped by a card's overflow.
+  var AGENT_MODAL_T = null;
   async function showAgentDetail(slug) {
-    var list = $('il-agents'), det = $('il-agentdetail'); if (!det) return;
-    if (list) list.hidden = true;
-    det.hidden = false;
-    det.innerHTML = '<span class="inlet__spin">Loading model…</span>';
+    var modal = $('il-agentmodal'), panel = $('il-agentmodal-panel'); if (!modal || !panel) return;
+    clearTimeout(AGENT_MODAL_T);
+    panel.innerHTML = '<span class="inlet__spin">Loading model…</span>';
+    panel.scrollTop = 0;
+    modal.hidden = false;
+    requestAnimationFrame(function () { requestAnimationFrame(function () { modal.classList.add('open'); }); });
     try {
       var out = await api('/agent-picks', { slug: slug });
       var wr = out.wr == null ? '—' : out.wr + '%';
       var entries = (out.entries || []);
-      var h = '<button class="inlet__agentback" id="il-agentback" type="button">‹ All models</button>'
-        + '<div class="inlet__agentcard">'
+      var h = '<div class="inlet__agentcard">'
         + '<div class="inlet__agentname">' + esc(out.label) + '</div>'
         + '<div class="inlet__agentmaker">' + esc(out.maker || '') + (out.model ? ' · ' + esc(out.model) : '') + '</div>'
         + '<div class="inlet__agentstats">'
@@ -691,8 +694,7 @@
         + '<div class="inlet__agenthistlabel">Picks on record</div>'
         + '<div class="inlet__agenthist" id="il-agenthist2"></div>'
         + '</div>';
-      det.innerHTML = h;
-      var back = $('il-agentback'); if (back) back.addEventListener('click', hideAgentDetail);
+      panel.innerHTML = h;
       var host = $('il-agenthist2');
       if (!entries.length) { host.innerHTML = '<span class="inlet__muted">No picks on record yet.</span>'; }
       else entries.forEach(function (e) {
@@ -707,15 +709,15 @@
         host.appendChild(d);
       });
     } catch (e) {
-      det.innerHTML = '<button class="inlet__agentback" id="il-agentback" type="button">‹ All models</button>'
-        + '<span class="inlet__muted">Could not load model: ' + esc(e.message) + '</span>';
-      var b2 = $('il-agentback'); if (b2) b2.addEventListener('click', hideAgentDetail);
+      panel.innerHTML = '<span class="inlet__muted">Could not load model: ' + esc(e.message) + '</span>';
     }
   }
-  function hideAgentDetail() {
-    var list = $('il-agents'), det = $('il-agentdetail');
-    if (det) { det.hidden = true; det.innerHTML = ''; }
-    if (list) list.hidden = false;
+  function hideAgentDetail(immediate) {
+    var modal = $('il-agentmodal'); if (!modal) return;
+    modal.classList.remove('open');
+    clearTimeout(AGENT_MODAL_T);
+    if (immediate) { modal.hidden = true; return; }
+    AGENT_MODAL_T = setTimeout(function () { modal.hidden = true; }, 320);
   }
   // Players ⇄ AI Models segmented toggle inside the Record card — one board at a time.
   function lbTab(which) {
@@ -1523,6 +1525,14 @@
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && $('il-persona-detail') && !$('il-persona-detail').hidden) closePersonaDetail();
+  });
+  // AI-model detail modal: close button, backdrop click, and Escape.
+  if ($('il-agentmodal-close')) $('il-agentmodal-close').addEventListener('click', function () { hideAgentDetail(); });
+  if ($('il-agentmodal')) $('il-agentmodal').addEventListener('click', function (e) {
+    if (e.target === this) hideAgentDetail(); // backdrop, not the panel
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && $('il-agentmodal') && !$('il-agentmodal').hidden) hideAgentDetail();
   });
   $('il-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
   $('il-handle').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });

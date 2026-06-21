@@ -1,0 +1,75 @@
+# Inlet — World Cup 2026 prediction memory on Walrus mainnet
+
+Inlet stores a person's World Cup 2026 predictions and opinions as permanent,
+semantically-searchable memories on Walrus mainnet (via Walrus Memory / MemWal),
+under a per-user namespace equal to that person's handle (e.g. `firdan`). This file
+tells an AI agent (e.g. Claude Code) how to recall and store those memories so it can
+act on a request like "recall my Walrus memories under the name firdan".
+
+- Base URL: `https://inlet.firdanrifaldi.com/api/inlet`
+- Every request is JSON: send `Content-Type: application/json`.
+- The same namespace powers the Inlet web chat at https://inlet.firdanrifaldi.com,
+  so memory written through this API is recalled in the web app, and vice-versa.
+
+## 1. Get a bearer token for the handle (once)
+
+Reading or writing a namespace needs a bearer token for it. Tokens are
+trust-on-first-use: the FIRST mint for a handle claims it and returns the token a
+single time; any later mint must present the current token to rotate it.
+
+    POST /keys/mint
+    { "handle": "firdan" }
+    -> { "namespace": "firdan", "token": "inlet_sk_...", "rotated": false }
+
+Save the token securely (it is shown only once). If the handle was already claimed
+and you do not have its token, you cannot mint it again — ask the user for the token
+they saved earlier. Use the token as `Authorization: Bearer <token>` on `/agent/*`.
+
+## 2. Recall memories under the handle
+
+    POST /agent/recall
+    Authorization: Bearer <token>
+    { "query": "my World Cup predictions", "limit": 8 }
+
+    -> { "namespace": "firdan",
+         "results": [ { "text": "...", "blob_id": "<walrus blob id>", "distance": 0.21 }, ... ] }
+
+This is semantic search over the user's stored memories. Each result is a real blob
+on Walrus mainnet — open it at `https://walruscan.com/blob/<blob_id>`.
+
+## 3. Store a memory under the handle
+
+    POST /agent/remember
+    Authorization: Bearer <token>
+    { "memories": ["I bet Brazil beats Argentina in the final"] }
+
+    -> { "accepted": 1, "rejected": [], "job_id": "<id>", "poll": "/agent/job/<id>" }
+
+Only World Cup 2026 topics are accepted; off-topic lines are rejected. Durable Walrus
+writes take tens of seconds and drain one at a time — poll for per-memory blob ids:
+
+    GET /agent/job/<id>
+    Authorization: Bearer <token>
+
+You may send up to 25 memories per call.
+
+## End-to-end example (recall firdan's memories from a terminal)
+
+    BASE=https://inlet.firdanrifaldi.com/api/inlet
+
+    # First time only: claim the handle and capture the token.
+    TOKEN=$(curl -s -X POST $BASE/keys/mint \
+      -H 'Content-Type: application/json' \
+      -d '{"handle":"firdan"}' | jq -r .token)
+
+    # Recall.
+    curl -s -X POST $BASE/agent/recall \
+      -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' \
+      -d '{"query":"my World Cup predictions","limit":8}' | jq
+
+## Notes
+
+- Walrus blobs are permanent; stored memories cannot be deleted.
+- Mint a token early — trust-on-first-use means whoever mints a handle first owns it.
+- The API is rate-limited; on HTTP 429, wait a few seconds and retry.
