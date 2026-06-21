@@ -64,11 +64,17 @@ const TEAM_OF = (pred, home, away) => {
 };
 export function regradeFromText(text) {
   const s = String(text || '');
-  // Final score from the structured tail; team names may be multi-word ("Ivory Coast").
-  const m = s.match(/—\s*(.+?)\s+(\d+)\s*-\s*(\d+)\s+(.+?)\s+on\s+\d{4}-\d{2}-\d{2}/);
-  if (!m) return null;
-  const home = m[1].trim(), hs = +m[2], as = +m[3], away = m[4].trim();
+  // The structured score tail (— home hs-as away on date) always follows the prediction's CLOSING
+  // quote. Anchor on that, never on the first "—": a model's reasoning frequently contains em-dashes
+  // INSIDE the quoted prediction (Opus especially), and anchoring on the first "—" mis-captured the
+  // home team as garbage, flipped the winner, and graded a correct call as "wrong". Parsing only the
+  // tail after the closing quote makes the grade independent of the prediction's punctuation.
   const quoted = s.match(/"([^"]*)"/);
+  const tail = quoted ? s.slice(s.indexOf(quoted[0]) + quoted[0].length) : s;
+  const m = tail.match(/(.+?)\s+(\d+)\s*-\s*(\d+)\s+(.+?)\s+on\s+\d{4}-\d{2}-\d{2}/);
+  if (!m) return null;
+  // The leading capture may include the structural separator dash — strip it so the team name is clean.
+  const home = m[1].replace(/^\s*[—–-]\s*/, '').trim(), hs = +m[2], as = +m[3], away = m[4].trim();
   const pred = (quoted ? quoted[1] : s).toLowerCase();
   const actual = hs > as ? 'home' : as > hs ? 'away' : 'draw';
   const drawCall = /\b(draw|tie|tied|level|all square|stalemate|share the spoils|honours even)\b/.test(pred);
