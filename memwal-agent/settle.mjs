@@ -156,9 +156,8 @@ export function findResultForPrediction(predText, results) {
 // Which side a prediction picked to WIN against a specific match: 'home' | 'away' | 'draw' | null
 // (ambiguous). Mirrors TEAM_OF but with normalised/alias matching, reading the clause between the
 // two teams so loss-framing ("Austria to lose to Argentina") inverts to the right pick.
-function pickedSideFor(predText, match) {
+export function pickedSideFor(predText, match) {
   const pred = normTeam(predText);
-  if (DRAW_RE.test(pred)) return 'draw';
   const hPos = teamPos(pred, match.home);
   const aPos = teamPos(pred, match.away);
   if (hPos === -1 || aPos === -1) return null; // both teams must be named to read a side
@@ -170,10 +169,8 @@ function pickedSideFor(predText, match) {
   if (NEG_WIN.test(span) && !LOSE_VERB.test(span)) return null;
   if (LOSE_VERB.test(span) && !WIN_VERB.test(span)) return other;
   if (WIN_VERB.test(span)) return first;
-  // No winner verb between the teams: only a pick if an explicit scoreline orients it (the
-  // first-named team takes the first number). A bare mention of both teams — "Korea vs Czechia
-  // prediction with no pick", "thoughts on Spain and Brazil?" — is NOT a directional call, so we
-  // defer (null) rather than fabricate a winner for whichever team happens to be named first.
+  // An explicit scoreline orients the pick: the first-named team takes the first number; an equal
+  // scoreline is a draw call.
   const score = String(predText).match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/);
   if (score) {
     const a = +score[1];
@@ -181,6 +178,12 @@ function pickedSideFor(predText, match) {
     if (a === b) return 'draw';
     return a > b ? first : other;
   }
+  // A draw term is a draw CALL only when NO winner is stated anywhere — so a genuine "Spain and
+  // Saudi will draw" / "level" / "all square" settles as a draw, but a stray "draw" in reasoning
+  // about ANOTHER match ("…factoring in Saudi's ability to hold Uruguay to a draw") never hijacks a
+  // clear "Spain will win 3-0" (read as a winner above). A bare mention of both teams with no
+  // directional cue — "Korea vs Czechia, no pick" — still defers (null) rather than guess.
+  if (DRAW_RE.test(pred) && !WIN_VERB.test(pred) && !LOSE_VERB.test(pred)) return 'draw';
   return null;
 }
 
@@ -229,7 +232,7 @@ export function settlementPair(text) {
 // Y", "X wins 2-0") are unaffected.
 const UNSETTLEABLE =
   /\b(advance|advances|advancing|advancement|qualif(?:y|ies|ying)|progress(?:es|ing)?\s+from|go(?:es|ing)?\s+through|top\s+scorer|golden\s+boot|win\s+(?:the\s+)?(?:group|world\s+cup|tournament|title|trophy)|finish(?:es)?\s+(?:top|first|in\s+the\s+top)|top\s+of\s+(?:the\s+)?group|reach(?:es|ing)?\s+the\s+(?:final|semi|quarter|knockout|last\s+\d+)|win\s+their\s+group)\b/i;
-function isUnsettleableCall(text) {
+export function isUnsettleableCall(text) {
   return UNSETTLEABLE.test(String(text || ''));
 }
 export function regradeFromText(text) {
@@ -247,13 +250,21 @@ export function regradeFromText(text) {
   const home = m[1].replace(/^\s*[—–-]\s*/, '').trim(), hs = +m[2], as = +m[3], away = m[4].trim();
   const pred = (quoted ? quoted[1] : s).toLowerCase();
   const actual = hs > as ? 'home' : as > hs ? 'away' : 'draw';
-  const drawCall = DRAW_RE.test(pred);
-  const predWinner = drawCall ? 'draw' : TEAM_OF(pred, home, away);
+  // The predicted scoreline, read up front: an equal scoreline is itself a draw call, and an
+  // unequal one means a winner was stated (so a stray "draw" word can't be a draw call).
+  const ps = pred.match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/);
+  const eqScore = ps && +ps[1] === +ps[2];
+  // A draw term counts as a draw CALL only when no winner is stated anywhere — otherwise a stray
+  // "draw" in the reasoning ("…factoring in Saudi's ability to hold Uruguay to a draw") would
+  // wrongly mark a clear "Spain will win 3-0" as a draw, and thus a miss. Mirrors pickedSideFor.
+  let predWinner;
+  if (eqScore) predWinner = 'draw';
+  else if (DRAW_RE.test(pred) && !WIN_VERB.test(pred) && !LOSE_VERB.test(pred)) predWinner = 'draw';
+  else predWinner = TEAM_OF(pred, home, away);
   if (!predWinner) return null; // can't identify the call — let the caller fall back
   if (predWinner !== actual) return 'wrong';
   // Correct outcome: exact only if the predicted scoreline matches (compared winner-first, so
   // "2-1" scores exact against a 2-1 win regardless of which team was written first).
-  const ps = pred.match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/);
   if (!ps) return 'winner';
   const pHi = Math.max(+ps[1], +ps[2]), pLo = Math.min(+ps[1], +ps[2]);
   const aHi = Math.max(hs, as), aLo = Math.min(hs, as);

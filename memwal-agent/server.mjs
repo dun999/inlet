@@ -28,7 +28,7 @@ import {
   markSeen,
   parseManualResult,
 } from './results.mjs';
-import { settleAll, computeRecord, verdictOf, normalizeSettlementText, findResultForPrediction, fixtureKey, settlementPair } from './settle.mjs';
+import { settleAll, computeRecord, verdictOf, normalizeSettlementText, findResultForPrediction, fixtureKey, settlementPair, pickedSideFor, isUnsettleableCall } from './settle.mjs';
 import { selfPredictDue, SELF_NS } from './pundit-self.mjs';
 import { startTelegram } from './telegram.mjs';
 import { tierEnabled, tierRecall, tierWrite } from './memtier.mjs';
@@ -448,7 +448,10 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
 
   messages.push({ role: 'user', content: message });
   const llmStart = performance.now();
-  const raw = await llmChat(messages);
+  // The user-facing chat runs on its OWN key (LLM_CHAT_API_KEY, a Sonnet-tier plan) so it can be
+  // scaled/scoped separately from the broad key that powers the dossier and the model-agents. Model
+  // defaults to LLM_MODEL (Sonnet); falls back to the shared key if no chat key is set.
+  const raw = await llmChat(messages, { apiKey: process.env.LLM_CHAT_API_KEY || process.env.LLM_API_KEY });
   latency.llm_ms = msSince(llmStart);
 
   // The model appends one control line: "MEMORY: <clean statement | NONE>" (stored on Walrus,
@@ -731,9 +734,12 @@ async function extractAndStoreMemory(ns, userMessage, agentReply, at) {
   }
   try {
     const extracted = await llmChat([
-      { role: 'system', content: 'Extract ONE concise declarative sentence capturing what this user said or predicted. Neutral third person. If nothing worth remembering, respond with exactly NONE. No other text, no prefix.' },
+      { role: 'system', content: 'Extract ONE concise, neutral, third-person sentence capturing what this turn reveals about the USER that is worth remembering long-term: a prediction, a team/player allegiance, an opinion or take, an emotional reaction, money staked, or a betting bias. For a concrete settleable single-match pick ONLY, start the sentence with "USER PREDICTED: "; for anything else state the fact with no prefix. No jokes or editorializing. If the turn reveals nothing about the user (a bare greeting or off-topic noise), respond with exactly NONE. No other text.' },
       { role: 'user', content: `User: ${userMessage}\nAgent: ${agentReply.slice(0, 300)}` },
-    ], { maxTokens: 60, model: process.env.LLM_DOSSIER_MODEL || 'gemini-2.5-flash-lite' });
+      // Extraction follows the cheaper CHAT model, never the (pricier) dossier model — a one-line
+      // extraction must not burn an Opus-tier call. analyze() is the primary path; this only runs
+      // when the relayer's analyze is unavailable.
+    ], { maxTokens: 80, model: process.env.LLM_EXTRACT_MODEL || process.env.LLM_MODEL || 'gemini-2.5-flash-lite' });
     const clean = extracted.trim();
     if (clean && !/^NONE[.!?,\s;:)]*$/i.test(clean)) {
       await storeMemoryFlow(ns, clean, at);
@@ -1066,9 +1072,16 @@ function predictionStatus(entry, fixtures, settledKeys) {
   const text = String(entry?.text || '');
   if (!/\b(win|wins|winning|beat|beats|lose|loses|losing|draw|defeat|edge|edges|over|past)\b|\d\s*-\s*\d/i.test(text)) return null;
   const clean = text.replace(/^(AGENT|USER)\s+PREDICTED:?\s*/i, '');
+  // Tournament-outcome / advancement claims never settle from a single match — the settler skips
+  // them, so they must not be shown as "grading…" either.
+  if (isUnsettleableCall(clean)) return null;
   const m = findResultForPrediction(clean, fixtures);
   if (!m) return null;
   if (settledKeys.has(fixtureKey(m.home, m.away, m.date))) return null;
+  // Mirror the settler's gate exactly: if it can't read which side this picks, it will NEVER grade
+  // the statement, so a status chip ("grading…", "awaiting kickoff") would dangle forever. A vague
+  // "Korea vs Czechia, no pick" gets no chip — consistent with never appearing as a verdict.
+  if (pickedSideFor(clean, m) == null) return null;
   const finished = m.hs != null && m.as != null;
   const k = m.kickoff && /T\d\d:\d\d/.test(String(m.kickoff)) ? Date.parse(m.kickoff) : NaN;
   const at = entry.at ? Date.parse(entry.at) : NaN;

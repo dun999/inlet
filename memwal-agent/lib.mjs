@@ -64,13 +64,28 @@ async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders
 // live only in the VPS .env, never in the repo.
 // `noFallback` keeps the answer honest when the CALLER cares which specific model replied (the
 // named model-agents): a failed `claude-opus-4-6` must not be silently answered by deepseek.
-export async function llmChat(messages, { maxTokens = 1024, model, timeoutMs, noFallback = false } = {}) {
-  const primaryBase = process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
+export async function llmChat(messages, { maxTokens = 1024, model, timeoutMs, noFallback = false, apiKey, baseUrl, fallback } = {}) {
+  const primaryBase = baseUrl || process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
   const primaryModel = model || process.env.LLM_MODEL || 'gpt-4o-mini';
+  const primaryKey = apiKey || process.env.LLM_API_KEY;
   try {
-    return await llmCallOnce({ base: primaryBase, key: process.env.LLM_API_KEY, model: primaryModel, messages, maxTokens, timeoutMs });
+    return await llmCallOnce({ base: primaryBase, key: primaryKey, model: primaryModel, messages, maxTokens, timeoutMs });
   } catch (primaryErr) {
     if (noFallback) throw primaryErr;
+    // An explicit per-call fallback (e.g. the dossier's claude-opus-4-7 -> claude-opus-4-6 on the
+    // SAME key/base) takes precedence over the global env-configured fallback provider.
+    if (fallback && fallback.model) {
+      console.error(`[llm] primary call failed (${primaryErr.message}); explicit fallback to ${fallback.model}`);
+      try {
+        return await llmCallOnce({
+          base: fallback.baseUrl || primaryBase,
+          key: fallback.apiKey || primaryKey,
+          model: fallback.model, messages, maxTokens, timeoutMs,
+        });
+      } catch (fbErr) {
+        throw new Error(`primary and explicit fallback both failed: ${primaryErr.message} | ${fbErr.message}`);
+      }
+    }
     const fbBase = process.env.FALLBACK_LLM_BASE_URL;
     const fbKey = process.env.FALLBACK_LLM_API_KEY;
     const fbModel = process.env.FALLBACK_LLM_MODEL;
@@ -180,6 +195,13 @@ export function profileNsFor(handle) {
 
 // A fast, cheap model maintains the dossier in the background; it must never block a reply.
 const DOSSIER_MODEL = () => process.env.LLM_DOSSIER_MODEL || 'gemma-3-27b';
+// The dossier is the one place we deliberately spend a heavyweight model (Opus): it is the agent's
+// evolving model of the user and runs in the background, off the reply path, so latency is free. It
+// uses its OWN swiftrouter key — the broad-access key with Opus — so the user-facing chat can run on
+// a cheaper Sonnet-tier key. Primary is opus-4-7 with a same-key fallback to opus-4-6.
+const DOSSIER_API_KEY = () => process.env.LLM_DOSSIER_API_KEY || process.env.LLM_API_KEY;
+const DOSSIER_BASE_URL = () => process.env.LLM_DOSSIER_BASE_URL || process.env.LLM_BASE_URL;
+const DOSSIER_FALLBACK_MODEL = () => process.env.LLM_DOSSIER_FALLBACK_MODEL || '';
 
 export const DOSSIER_SYSTEM =
   'You are the long-term memory of a World Cup 2026 prediction agent. You keep a running profile (a ' +
@@ -187,7 +209,10 @@ export const DOSSIER_SYSTEM =
   'could advise this person without re-reading the whole history. Capture who they are AS A PREDICTOR: ' +
   'the teams and players they favour, how confident they tend to be and whether that confidence has ' +
   'been justified, recurring biases, how they react to wins and losses, and a qualitative calibration ' +
-  'note (are their bold calls usually borne out, which kinds of call tend to burn them). Do NOT state ' +
+  'note (are their bold calls usually borne out, which kinds of call tend to burn them). Build this from ' +
+  'EVERYTHING they reveal — not only settled bets but their opinions and hot takes, team and player ' +
+  'allegiances, rivalries, and how they react — so even a user who mostly shares takes rather than formal ' +
+  'predictions still gets a vivid, specific profile. Do NOT state ' +
   'any numeric totals — no counts of calls made, settled, hits, misses, or a win-rate percentage. The ' +
   'system tracks the exact record separately and any number you write here goes stale the next time a ' +
   'match settles; describe calibration in words, not figures. Given the previous dossier and the latest ' +
@@ -221,7 +246,15 @@ export async function buildDossier({ prev = '', userMessage = '', reply = '', fa
         { role: 'system', content: DOSSIER_SYSTEM },
         { role: 'user', content: user },
       ],
-      { maxTokens: 320, model: DOSSIER_MODEL() }
+      {
+        maxTokens: 320,
+        model: DOSSIER_MODEL(),
+        apiKey: DOSSIER_API_KEY(),
+        baseUrl: DOSSIER_BASE_URL(),
+        fallback: DOSSIER_FALLBACK_MODEL()
+          ? { model: DOSSIER_FALLBACK_MODEL(), apiKey: DOSSIER_API_KEY(), baseUrl: DOSSIER_BASE_URL() }
+          : undefined,
+      }
     )
   ).trim();
   return out || prev || '';
@@ -237,10 +270,13 @@ export async function buildDossier({ prev = '', userMessage = '', reply = '', fa
 // back into future prompts — a feedback loop that makes the agent ever more sarcastic.
 const MEMORY_MARKER_RULE =
   'After your entire reply (INCLUDING ANY MEME YOU MIGHT APPEND), you MUST append one absolute final line that the user never sees in the chat:\n' +
-  'MEMORY: <a single concise declarative sentence, third person, capturing any bold prediction YOU (the agent) or the user made this turn. ' +
-  'If YOU made the prediction, start the sentence with "AGENT PREDICTED: ". If the user made it, start with "USER PREDICTED: ". ' +
-  'Neutral, factual wording only — no jokes, no editorializing. If neither made a prediction, record any strong opinions the user expressed. ' +
-  'If there is nothing to record, write exactly NONE. THIS MUST BE THE ABSOLUTE FINAL LINE OF YOUR ENTIRE OUTPUT.>';
+  'MEMORY: <one concise, neutral, third-person sentence capturing whatever THIS turn revealed about the USER that is worth remembering long-term — anything that builds a picture of them as a football fan and predictor, NOT only bets. Capture any of:\n' +
+  '  - a concrete match prediction (who beats whom, a scoreline): for THIS, and ONLY this, start the line EXACTLY with "USER PREDICTED: " so it can be settled against the real result;\n' +
+  '  - team or player allegiances — who they support, follow, or root against;\n' +
+  '  - opinions and takes on players, teams, or matches (e.g. rates a player elite, calls a team frauds, loved/hated a performance);\n' +
+  '  - reactions and stakes — excitement, tilt, money wagered, a grudge carried from an earlier result;\n' +
+  '  - stated biases or how they like to bet.\n' +
+  'Use neutral, factual wording ONLY — no jokes, no snark, no editorializing: this line is stored permanently on Walrus and read back to you in future turns, so sarcasm here poisons your future self. Reserve the "USER PREDICTED: " prefix for a genuine, settleable single-match pick — NEVER for a general opinion, a tournament-winner/advancement claim, or your own (agent) calls. If the turn is pure noise that reveals nothing about the user (a bare greeting, thanks, an off-topic aside), write exactly NONE. THIS MUST BE THE ABSOLUTE FINAL LINE OF YOUR ENTIRE OUTPUT.>';
 
 export const MEME_ENGINE_RULE = `
 MEME USAGE RULES (CRITICAL):
@@ -399,7 +435,7 @@ export async function summarizeDigest({ items = [] } = {}) {
         },
         { role: 'user', content: 'While they were away:\n' + list },
       ],
-      { maxTokens: 90, model: DOSSIER_MODEL() }
+      { maxTokens: 90, model: process.env.LLM_DIGEST_MODEL || process.env.LLM_MODEL || 'gemma-3-27b' }
     );
   } catch {
     return '';
