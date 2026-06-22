@@ -129,7 +129,9 @@ export function createWriteQueue({
         return;
       }
       const error = String(e?.message || e);
-      for (const b of batch) settle(b, { status: 'failed', error, pending: true });
+      // The submit threw (network/429/etc.) — we don't know the relayer state. Mark `pending` so the
+      // write-behind sweep retries; never `failed` (a recoverable write must not look dead in the UI).
+      for (const b of batch) settle(b, { status: 'pending', error, pending: true });
       return;
     }
     if (jobIds.length !== batch.length) {
@@ -159,10 +161,18 @@ export function createWriteQueue({
         if (s.status === 'done' && s.blob_id) {
           settle(b, { blob_id: s.blob_id, id: s.job_id, status: 'stored', pending: false });
           remaining.delete(s.job_id);
-        } else if (s.status === 'failed' || s.status === 'not_found') {
-          settle(b, { id: s.job_id, status: 'failed', error: s.error || s.status, pending: true });
+        } else if (s.status === 'failed') {
+          // A genuine relayer 'failed' on this poll. In practice these ALWAYS land on a retry (the
+          // write-behind sweep owns that), so hand it over as `pending` — never brand the mirror row
+          // 'failed', which the UI would surface as a scary, frozen "retrying" note for a write that
+          // is in fact still on its way to Walrus.
+          settle(b, { id: s.job_id, status: 'pending', error: s.error || s.status, pending: true });
           remaining.delete(s.job_id);
-        } else if (s.status !== b.item.status) {
+        } else if (s.status !== 'not_found' && s.status !== b.item.status) {
+          // 'not_found' is eventual-consistency noise — the async job isn't registered yet, or it
+          // finished and the relayer garbage-collected it. It is NOT a terminal failure (the
+          // analyze() path already treats it the same way). Keep polling; the deadline path below
+          // hands any genuinely-unresolved write to the sweep as `pending`.
           progress(b, s.status); // running | uploaded | pending — surface the real relayer state
         }
       }
@@ -191,7 +201,8 @@ export function createWriteQueue({
         return;
       }
       const error = String(e?.message || e);
-      for (const b of batch) settle(b, { status: 'failed', error, pending: true });
+      // Recoverable: hand to the sweep as `pending`, not `failed`. See writeAsyncBatch for why.
+      for (const b of batch) settle(b, { status: 'pending', error, pending: true });
     }
   }
 
@@ -202,7 +213,8 @@ export function createWriteQueue({
       if (r?.blob_id) settle(b, { blob_id: r.blob_id, id: r.id, status: 'stored', pending: false });
       else settle(b, { id: r?.id || null, status: 'pending', pending: true });
     } catch (e) {
-      settle(b, { status: 'failed', error: String(e?.message || e), pending: true });
+      // Recoverable: hand to the sweep as `pending`, not `failed`. See writeAsyncBatch for why.
+      settle(b, { status: 'pending', error: String(e?.message || e), pending: true });
     }
   }
 

@@ -505,10 +505,14 @@
         const reBtn = document.createElement('button');
         reBtn.type = 'button'; reBtn.className = 'inlet__recheck'; reBtn.title = 'Refresh Walrus status'; reBtn.textContent = '↻';
         savedNote.textContent = ''; savedNote.appendChild(statusText); savedNote.appendChild(reBtn);
+        // A definite save ALWAYS lands: the relayer write is backed by a write-behind sweep that
+        // retries until the blob exists (verified — every memory ends up on Walrus). So a 'pending'/
+        // 'failed' relayer blip is NOT a dead end. Show an honest "Saving…" — never the old
+        // "retrying in the background", which froze here when the blob landed after we stopped polling.
+        const SAVING = 'Saving to Walrus… ';
         const LABEL = {
           queued: 'Queued for Walrus… ', writing: 'Writing to Walrus… ', running: 'Writing to Walrus… ',
-          uploaded: 'Finalizing on Walrus… ', pending: 'Queued for Walrus — retrying in the background. ',
-          failed: 'Queued for Walrus — retrying in the background. ',
+          uploaded: 'Finalizing on Walrus… ', pending: SAVING, failed: SAVING, stored: SAVING,
         };
         statusText.textContent = speculative ? '' : LABEL.queued;
         if (speculative) reBtn.style.display = 'none';
@@ -525,31 +529,50 @@
               everSaw = true;
               if (speculative) reBtn.style.display = '';
               if (mine.blob_id) { savedNote.innerHTML = 'Saved to Walrus · ' + blobChip(mine.blob_id); refreshMemory(); renderProfile(); return true; }
-              statusText.textContent = LABEL[mine.status] || LABEL.queued;
+              statusText.textContent = LABEL[mine.status] || SAVING;
             }
           } catch (e) { /* keep the note as is */ }
           return false;
         };
+        // Poll fast at first to catch the common quick landing, then back off to a relaxed cadence and
+        // keep watching for several minutes, so a slow/retried write still resolves to its receipt
+        // instead of freezing. A speculative turn that produced no row after the fast window is dropped.
+        const FAST_TRIES = 8, FAST_MS = 4000, SLOW_MS = 15000, DEADLINE_MS = 12 * 60 * 1000;
+        const startedAt = Date.now();
         let tries = 0;
         const tick = async () => {
           if (done) return;
           tries += 1;
-          refreshMemory(); renderProfile();
+          if (tries <= FAST_TRIES) { refreshMemory(); renderProfile(); }
           if (await poll()) { done = true; return; }
-          // Keep polling while a row is in flight; give a speculative turn a short window to produce one.
-          const limit = everSaw ? 40 : 8;
-          if (tries < limit) setTimeout(tick, 4000);
-          else if (!everSaw) { savedNote.remove(); done = true; } // nothing was saved — clear the note
+          if (speculative && !everSaw && tries >= FAST_TRIES) { savedNote.remove(); done = true; return; } // nothing was saved
+          if (Date.now() - startedAt >= DEADLINE_MS) {
+            // The sweep makes this essentially unreachable, but never leave a bare spinner: settle on
+            // an honest note with the manual ↻ re-check still live.
+            if (!everSaw) savedNote.remove(); else statusText.textContent = 'Saving to Walrus — taking longer than usual. ';
+            done = true; return;
+          }
+          setTimeout(tick, tries < FAST_TRIES ? FAST_MS : SLOW_MS);
         };
         reBtn.addEventListener('click', async () => {
           if (done || reBtn.disabled) return;
           reBtn.disabled = true;
           const prev = statusText.textContent;
-          statusText.textContent = 'Checking… ';
-          const landed = await poll();
-          if (landed) { done = true; } else { if (statusText.textContent === 'Checking… ') statusText.textContent = prev; reBtn.disabled = false; }
+          statusText.textContent = 'Retrying… ';
+          try {
+            // Force THIS user's stuck write to land now (the sweep otherwise waits up to ~2 min), and
+            // resolve on the spot if it has already landed since the last poll. The auto-poll picks up
+            // the landing the forced retry triggers, so the note resolves without further clicks.
+            const mm = await api('/retry-now', { handle: S.handle });
+            const mine = out.stored_at
+              ? (mm.memories || []).find(function (m) { return m.at === out.stored_at; })
+              : (mm.memories || [])[0];
+            if (mine && mine.blob_id) { savedNote.innerHTML = 'Saved to Walrus · ' + blobChip(mine.blob_id); refreshMemory(); renderProfile(); done = true; return; }
+          } catch (e) { /* leave the note for the auto-poll */ }
+          if (statusText.textContent === 'Retrying… ') statusText.textContent = prev;
+          reBtn.disabled = false;
         });
-        setTimeout(tick, speculative ? 4000 : 3000);
+        setTimeout(tick, speculative ? 4000 : 1500);
       }
       refreshMemory(); renderProfile();
     } catch (e) {

@@ -77,11 +77,30 @@ try {
 }
 // A row marked `inflight` was mid-write when the process last stopped, so the queue that owned it
 // is gone. Demote any such stragglers to plain pending so the write-behind sweep finishes them.
-for (const ns of Object.keys(log)) {
-  for (const e of log[ns]) {
-    if (e.inflight) {
-      delete e.inflight;
-      if (!e.blob_id) e.pending = true;
+// Also heal rows that carry a real blob id but a stale 'failed'/'pending' status — a write that
+// produced a blob DID land on Walrus, so its status must say 'stored', not lie as a failure (the
+// false flag that made the UI hang on "retrying" for memories that were already saved).
+{
+  let migrated = false;
+  for (const ns of Object.keys(log)) {
+    for (const e of log[ns]) {
+      if (e.inflight) {
+        delete e.inflight;
+        if (!e.blob_id) e.pending = true;
+        migrated = true;
+      }
+      if (e.blob_id && (e.status === 'failed' || e.status === 'pending' || e.pending)) {
+        e.status = 'stored';
+        delete e.pending;
+        migrated = true;
+      }
+    }
+  }
+  if (migrated) {
+    try {
+      fs.writeFileSync(LOG_FILE, JSON.stringify(log));
+    } catch {
+      /* best-effort heal; the next write persists it anyway */
     }
   }
 }
@@ -600,12 +619,15 @@ function pendingCount() {
   return n;
 }
 let retryBusy = false;
-async function retryPendingWrites(budget = 24) {
+// Re-store everything still pending. `onlyNs` scopes the sweep to one namespace, which the
+// "save now" (↻) button uses to push a single user's stuck write without scanning every namespace.
+async function retryPendingWrites(budget = 24, onlyNs = null) {
   if (retryBusy) return;
   retryBusy = true;
   try {
     let dirty = false;
-    for (const ns of Object.keys(log)) {
+    const namespaces = onlyNs ? (log[onlyNs] ? [onlyNs] : []) : Object.keys(log);
+    for (const ns of namespaces) {
       for (const e of log[ns]) {
         if (budget <= 0) break;
         if (!e.pending || e.blob_id || !e.text || e.inflight) continue;
@@ -620,7 +642,9 @@ async function retryPendingWrites(budget = 24) {
             if (r?.blob_id) {
               e.blob_id = r.blob_id;
               e.id = r?.id || null;
+              e.status = 'stored'; // the blob landed — clear any stale 'pending'/'failed' status
               delete e.pending;
+              delete e.inflight;
               dirty = true;
             }
             break;
@@ -826,6 +850,24 @@ app.post('/api/memories', (req, res) => {
     record: computeRecord(log[ns]),
     latency: { total_ms: msSince(totalStart) },
   });
+});
+
+// "Save now": the ↻ on a still-saving chat note forces THIS user's stuck write to land immediately
+// instead of waiting up to ~2 min for the background sweep. Safe and idempotent — the retry skips any
+// row that is in-flight or already has a blob, so a click can never duplicate a write or disturb a
+// write the queue is still driving. The retry is fired in the background (a Walrus write can take tens
+// of seconds; we must not block the HTTP response on it); the fresh mirror is returned so a write that
+// has ALREADY landed since the last poll resolves the note on this very click. Rate-limited because it
+// can trigger a real durable write.
+app.post('/api/retry-now', rateLimit, (req, res) => {
+  const { handle } = req.body || {};
+  if (!handle) return res.status(400).json({ error: 'handle is required' });
+  const ns = nsFor(handle);
+  retryPendingWrites(8, ns).catch(() => {});
+  const memories = (log[ns] || []).slice(0, 100).map((e) =>
+    e.source === 'settlement' ? { ...e, text: normalizeSettlementText(e.text), verdict: verdictOf(e) } : e
+  );
+  res.json({ namespace: ns, memories });
 });
 
 // "Recall this memory": the user taps one stored memory and inlet reacts to THAT line in character
