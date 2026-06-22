@@ -625,6 +625,16 @@
       default: return m.pending || m.inflight ? 'SAVING…' : '';
     }
   }
+  // Why an open prediction isn't graded yet — so it never looks mysteriously stuck at zero.
+  function predStatusLabel(s) {
+    switch (s) {
+      case 'upcoming': return '⏳ awaiting kickoff';
+      case 'live': return '🔴 in play';
+      case 'after_kickoff': return '⚠ predicted after kickoff · not graded';
+      case 'grading': return '⏳ grading…';
+      default: return '';
+    }
+  }
 
   async function refreshMemory() {
     try {
@@ -643,7 +653,8 @@
         h += esc(m.text) + '</div><div class="inlet__memmeta">';
         if (m.blob_id) h += blobChip(m.blob_id);
         else { var wl = walLabel(m); if (wl) h += '<span class="inlet__chip open" title="Walrus write status">' + wl + '</span>'; }
-        if (m.at) h += ((m.blob_id || walLabel(m)) ? ' · ' : '') + esc(new Date(m.at).toLocaleString());
+        if (m.pred_status) { var ps = predStatusLabel(m.pred_status); if (ps) h += (m.blob_id ? ' · ' : '') + '<span class="inlet__chip open" title="Why this pick isn\'t graded yet">' + ps + '</span>'; }
+        if (m.at) h += ((m.blob_id || walLabel(m) || m.pred_status) ? ' · ' : '') + esc(new Date(m.at).toLocaleString());
         h += '<button class="inlet__recall" onclick="recallMemory(' + i + ')" title="Make inlet react to this memory">Recall</button>';
         if (m.text.includes('SETTLED MISS') && m.text.includes('AGENT') && m.blob_id) {
           h += '<button class="ghost tiny" style="margin-left:8px; border:1px solid var(--danger); color:var(--danger); font-weight:bold;" onclick="pullReceipt(\'' + esc(m.blob_id) + '\')">🧾 Pull Walrus Receipt</button>';

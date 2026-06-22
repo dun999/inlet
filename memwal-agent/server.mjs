@@ -28,7 +28,7 @@ import {
   markSeen,
   parseManualResult,
 } from './results.mjs';
-import { settleAll, computeRecord, verdictOf, normalizeSettlementText } from './settle.mjs';
+import { settleAll, computeRecord, verdictOf, normalizeSettlementText, findResultForPrediction, fixtureKey, settlementPair } from './settle.mjs';
 import { selfPredictDue, SELF_NS } from './pundit-self.mjs';
 import { startTelegram } from './telegram.mjs';
 import { tierEnabled, tierRecall, tierWrite } from './memtier.mjs';
@@ -491,8 +491,15 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
 
   // Clean up "Required Text:" and "**Required Text:**" prefixes to make response natural
   reply = reply.replace(/(?:\*\*|\*|__|_)?Required\s+Text:?(?:\*\*|\*|__|_)?\s*/gi, '').trim();
-  if (toStore) storeMemoryFlow(ns, toStore, at);
-  queueDossierUpdate(ns, handle, message, reply, toStore);
+  if (toStore) {
+    storeMemoryFlow(ns, toStore, at);
+    // Rebuild the dossier ONLY when a memory was actually stored. A turn that keeps nothing
+    // (greetings, questions, banter) cannot change inlet's model of the user, so we don't spend
+    // an LLM call to regenerate identical text. The speculative-extraction path (below) fires its
+    // own rebuild iff it stores something; and the profile card itself only READS the stored
+    // dossier (/api/profile), so opening or closing it never triggers a model call.
+    queueDossierUpdate(ns, handle, message, reply, toStore);
+  }
   touchSeen(ns);
 
   return {
@@ -673,10 +680,10 @@ async function analyzeAndMirror(ns, text, at) {
   try {
     out = await memwal.analyze(text, ns);
   } catch {
-    return false; // analyze unsupported / errored — let the caller use the LLM fallback
+    return -1; // analyze unsupported / errored — let the caller use the LLM fallback
   }
   const facts = (out?.facts || []).filter((f) => f?.text && f.text.trim());
-  if (!facts.length) return true; // analyze ran and found nothing worth keeping — done, no fallback
+  if (!facts.length) return 0; // analyze ran and found nothing worth keeping — done, no fallback
   for (const f of facts) {
     f._key = 'analyze:' + (f.job_id || f.id);
     upsertMirror(ns, f._key, { status: 'running', via: 'analyze' }, { create: true, text: f.text.trim(), at });
@@ -705,7 +712,7 @@ async function analyzeAndMirror(ns, text, at) {
     }
   }
   for (const f of remaining.values()) upsertMirror(ns, f._key, { status: '' }); // poll window elapsed
-  return true;
+  return facts.length; // number of facts stored — caller rebuilds the dossier iff > 0
 }
 
 // Background memory extraction for when the LLM omits the MEMORY marker. Runs off the reply path.
@@ -713,7 +720,12 @@ async function analyzeAndMirror(ns, text, at) {
 // extraction only when analyze is unavailable, then stores that via the durable write queue.
 async function extractAndStoreMemory(ns, userMessage, agentReply, at) {
   try {
-    if (await analyzeAndMirror(ns, userMessage, at)) return;
+    const n = await analyzeAndMirror(ns, userMessage, at);
+    // analyze() handled it: rebuild the dossier only if it actually stored a fact (n > 0), and
+    // skip the LLM fallback whenever analyze ran at all (n >= 0). n < 0 means analyze is
+    // unavailable, so fall through to the cheap local extraction.
+    if (n > 0) queueDossierUpdate(ns, ns, userMessage, agentReply, '');
+    if (n >= 0) return;
   } catch {
     // fall through to the local LLM extraction
   }
@@ -725,6 +737,7 @@ async function extractAndStoreMemory(ns, userMessage, agentReply, at) {
     const clean = extracted.trim();
     if (clean && !/^NONE[.!?,\s;:)]*$/i.test(clean)) {
       await storeMemoryFlow(ns, clean, at);
+      queueDossierUpdate(ns, ns, userMessage, agentReply, clean);
     }
   } catch {
     // Extraction LLM call failed — skip silently.
@@ -768,15 +781,17 @@ async function pollAndSettle({ force = false } = {}) {
         console.warn('[results] walrus write failed, will retry next poll:', String(e?.message || e));
       }
     }
-    let settlements = [];
-    if (recorded.length || force) {
-      const finals = finishedMatches()
-        .sort((a, b) => String(b.kickoff).localeCompare(String(a.kickoff)))
-        .slice(0, 25);
-      // Test/research namespaces hold seeded experiment data — settling them would burn
-      // permanent blobs and panel LLM calls on fake users.
-      settlements = await settleAll({ memwal, log, results: finals, appendLog, queueDossierUpdate, skip: (ns) => TEST_NS.test(ns) });
-    }
+    // Settlement is now deterministic and cheap (team-pair matching + score math, no LLM judge),
+    // so it runs EVERY poll over the latest finals — not only when a match finished this very tick.
+    // That closes the old gap where a pick stored before kickoff, on a match that went final on an
+    // EARLIER poll, never got graded (the one-shot LLM judge had already run and moved on). Writes
+    // still only happen for genuinely new settlements, so re-running each poll is essentially free.
+    const finals = finishedMatches()
+      .sort((a, b) => String(b.kickoff).localeCompare(String(a.kickoff)))
+      .slice(0, 40);
+    // Test/research namespaces hold seeded experiment data — settling them would burn permanent
+    // blobs on fake users.
+    const settlements = await settleAll({ memwal, log, results: finals, appendLog, queueDossierUpdate, skip: (ns) => TEST_NS.test(ns) });
     return { fixtures: matches.length, recorded, settlements };
   } finally {
     pollBusy = false;
@@ -837,17 +852,25 @@ app.post('/api/memories', (req, res) => {
   const { handle } = req.body || {};
   if (!handle) return res.status(400).json({ error: 'handle is required' });
   const ns = nsFor(handle);
+  const raw = log[ns] || [];
+  // Matches this user already has a settlement row for — so an open pick about the same fixture
+  // isn't annotated as "ungraded".
+  const settledKeys = new Set();
+  for (const e of raw) if (e.source === 'settlement') { const k = settlementPair(e.text); if (k) settledKeys.add(k); }
+  const fixtures = loadFixtures().matches || [];
   // Settlement rows show their deterministically re-graded label/verdict, so a user's own history
   // never displays a correct call as a "SETTLED MISS" (the old LLM judge mislabelled ~29% of them).
-  const memories = (log[ns] || []).slice(0, 100).map((e) =>
-    e.source === 'settlement'
-      ? { ...e, text: normalizeSettlementText(e.text), verdict: verdictOf(e) }
-      : e
-  );
+  // Open predictions get a deterministic `pred_status` so the UI can explain WHY they're not graded.
+  const memories = raw.slice(0, 100).map((e) => {
+    if (e.source === 'settlement') return { ...e, text: normalizeSettlementText(e.text), verdict: verdictOf(e) };
+    if (e.source) return e;
+    const pred_status = predictionStatus(e, fixtures, settledKeys);
+    return pred_status ? { ...e, pred_status } : e;
+  });
   res.json({
     namespace: ns,
     memories,
-    record: computeRecord(log[ns]),
+    record: computeRecord(raw),
     latency: { total_ms: msSince(totalStart) },
   });
 });
@@ -1016,11 +1039,45 @@ app.post('/api/digest', rateLimit, async (req, res) => {
 const TEST_NS = /^(deploytest|paneltest|ablation|research|demo|diag|verify|quality-test|settletest|judgetest|ratelimit|probe|finetune-tester|meme-tester|test)/;
 // Specific namespaces kept off the public record: the agent's own picks and a few retired test accounts.
 const LEADERBOARD_HIDE = new Set([SELF_NS, 'dewi-160209', 'arman-155757', 'casual-tester-001']);
+// Throwaway/dev handles kept off the public board: anything ending in a 10+ digit timestamp
+// (auto-generated test handles like "savetest1782083447", "llmsdoc-1781998946") or a known
+// test-name stem. Real handles (firdan, naufal, dani_the_kop_6677) are unaffected.
+const EPHEMERAL_HANDLE = /\d{10,}$|^(looptest|savetest|flagtest|predcheck|llmsdoc|dosgate|smoketest|dryrun|dosg|tmphandle)/i;
 // A real, public-facing user namespace: not the shared results feed, a dossier mirror, a test
 // account, or a hidden one. Shared by the leaderboard and the cross-user spotlight so both agree
 // on who counts as a player.
 function isPlayerNs(ns) {
-  return !(ns === RESULTS_NS || ns.startsWith('profile:') || ns.endsWith('-profile') || isAgentNs(ns) || TEST_NS.test(ns) || LEADERBOARD_HIDE.has(ns));
+  return !(
+    ns === RESULTS_NS ||
+    ns.startsWith('profile:') ||
+    ns.endsWith('-profile') ||
+    isAgentNs(ns) ||
+    TEST_NS.test(ns) ||
+    EPHEMERAL_HANDLE.test(ns) ||
+    LEADERBOARD_HIDE.has(ns)
+  );
+}
+
+// Deterministic status for an UNGRADED prediction, so the UI can say WHY it isn't settled instead
+// of showing a blank: 'upcoming' (match not kicked off), 'live' (kicked off, no final yet),
+// 'after_kickoff' (hindsight pick — never graded), 'grading' (eligible, lands next poll). Null for
+// non-predictions, picks with no scheduled fixture, or matches already settled (shown as a verdict).
+function predictionStatus(entry, fixtures, settledKeys) {
+  const text = String(entry?.text || '');
+  if (!/\b(win|wins|winning|beat|beats|lose|loses|losing|draw|defeat|edge|edges|over|past)\b|\d\s*-\s*\d/i.test(text)) return null;
+  const clean = text.replace(/^(AGENT|USER)\s+PREDICTED:?\s*/i, '');
+  const m = findResultForPrediction(clean, fixtures);
+  if (!m) return null;
+  if (settledKeys.has(fixtureKey(m.home, m.away, m.date))) return null;
+  const finished = m.hs != null && m.as != null;
+  const k = m.kickoff && /T\d\d:\d\d/.test(String(m.kickoff)) ? Date.parse(m.kickoff) : NaN;
+  const at = entry.at ? Date.parse(entry.at) : NaN;
+  if (finished) {
+    if (!Number.isNaN(k) && !Number.isNaN(at) && at >= k) return 'after_kickoff';
+    return 'grading';
+  }
+  if (!Number.isNaN(k) && k > Date.now()) return 'upcoming';
+  return 'live';
 }
 function leaderboardRows() {
   const rows = [];

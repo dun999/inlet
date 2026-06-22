@@ -7,16 +7,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { llmChat, runPanel } from './lib.mjs';
-import { resultText } from './results.mjs';
+import { runPanel } from './lib.mjs';
 import { tierEnabled, tierWrite } from './memtier.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'settle-state.json');
-
-// Cheap, fast model: settlement is many small strict-JSON calls, not prose.
-const SETTLE_MODEL = () => process.env.LLM_SETTLE_MODEL || process.env.LLM_DOSSIER_MODEL || 'gemma-3-27b';
 
 export function loadSettleState() {
   try {
@@ -39,8 +35,14 @@ const hashOf = (text) => crypto.createHash('sha1').update(String(text)).digest('
 export function computeRecord(entries = []) {
   let hits = 0;
   let misses = 0;
+  const seen = new Set(); // collapse duplicate settlements of the same match -> one verdict
   for (const e of entries) {
     if (e?.source !== 'settlement') continue;
+    const key = settlementPair(e.text);
+    if (key) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
     const v = verdictOf(e);
     if (v === 'hit') hits += 1;
     else if (v === 'miss') misses += 1;
@@ -79,6 +81,146 @@ const TEAM_OF = (pred, home, away) => {
   return firstTeam;
 };
 
+// --- Deterministic prediction -> match matching (NO LLM) -------------------------------------
+// A prediction settles against a finished match identified purely by its TEAM PAIR: both of the
+// match's teams must be named in the prediction. This replaces the old LLM "judge" that decided
+// which match a statement referred to — that model silently dropped eligible picks (a pre-kickoff
+// "New Zealand to beat Egypt" that finished 1-3 and never got graded) and could hallucinate
+// matches. Names are normalised (diacritics, case, punctuation) with a small alias table so a feed
+// spelling ("Cape Verde Islands", "Bosnia-Herzegovina") matches the casual one a user types.
+const DRAW_RE = /\b(draw|tie|tied|level|all square|stalemate|deadlock|goalless|share the (spoils|points)|split the points|points apiece|honours? even)\b/;
+
+function normTeam(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Casual spellings the score feed doesn't use verbatim, keyed by the NORMALISED feed name.
+const TEAM_ALIASES = {
+  'cape verde islands': ['cape verde'],
+  'bosnia herzegovina': ['bosnia', 'herzegovina'],
+  'congo dr': ['dr congo', 'democratic republic of congo', 'drc'],
+  'south korea': ['korea republic', 'korea'],
+  'north korea': ['korea dpr'],
+  'united states': ['usa', 'united states of america', 'america'],
+  'czechia': ['czech republic', 'czech'],
+  'ivory coast': ['cote d ivoire'],
+  'saudi arabia': ['saudi'],
+};
+
+// Index of a whole-word team phrase in already-normalised text, or -1. Whole-word boundaries so
+// "Austria" never matches inside "Australia" and "Iran" never matches inside "Iraq".
+function phrasePos(hay, needle) {
+  if (!needle) return -1;
+  const re = new RegExp('(?:^|\\s)' + needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\s|$)');
+  const m = re.exec(hay);
+  return m ? m.index + (/^\s/.test(m[0]) ? 1 : 0) : -1;
+}
+
+// Earliest position at which a feed team (by full name or any alias) is named in the prediction.
+function teamPos(normPred, feedName) {
+  const key = normTeam(feedName);
+  let best = -1;
+  for (const cand of [key, ...(TEAM_ALIASES[key] || [])]) {
+    const i = phrasePos(normPred, cand);
+    if (i !== -1 && (best === -1 || i < best)) best = i;
+  }
+  return best;
+}
+
+// The finished match a prediction is about: the one whose BOTH teams are named and (if several
+// share a team) the pair named closest together — so "Argentina beat Austria" pins Argentina vs
+// Austria, not an Argentina vs Algeria mentioned later in the same breath. Null if no pair matches.
+export function findResultForPrediction(predText, results) {
+  const pred = normTeam(predText);
+  let best = null;
+  let bestSpan = Infinity;
+  for (const m of results) {
+    const hPos = teamPos(pred, m.home);
+    const aPos = teamPos(pred, m.away);
+    if (hPos === -1 || aPos === -1) continue;
+    const span = Math.abs(hPos - aPos);
+    if (span < bestSpan) {
+      bestSpan = span;
+      best = m;
+    }
+  }
+  return best;
+}
+
+// Which side a prediction picked to WIN against a specific match: 'home' | 'away' | 'draw' | null
+// (ambiguous). Mirrors TEAM_OF but with normalised/alias matching, reading the clause between the
+// two teams so loss-framing ("Austria to lose to Argentina") inverts to the right pick.
+function pickedSideFor(predText, match) {
+  const pred = normTeam(predText);
+  if (DRAW_RE.test(pred)) return 'draw';
+  const hPos = teamPos(pred, match.home);
+  const aPos = teamPos(pred, match.away);
+  if (hPos === -1 || aPos === -1) return null; // both teams must be named to read a side
+  const first = hPos <= aPos ? 'home' : 'away';
+  const other = first === 'home' ? 'away' : 'home';
+  const span = pred.slice(Math.min(hPos, aPos), Math.max(hPos, aPos));
+  // A negated win between the teams ("Spain won't win against Saudi") is ambiguous — draw or loss —
+  // so defer. Loss-framing ("Austria to lose to Argentina") inverts to the other team.
+  if (NEG_WIN.test(span) && !LOSE_VERB.test(span)) return null;
+  if (LOSE_VERB.test(span) && !WIN_VERB.test(span)) return other;
+  if (WIN_VERB.test(span)) return first;
+  // No winner verb between the teams: only a pick if an explicit scoreline orients it (the
+  // first-named team takes the first number). A bare mention of both teams — "Korea vs Czechia
+  // prediction with no pick", "thoughts on Spain and Brazil?" — is NOT a directional call, so we
+  // defer (null) rather than fabricate a winner for whichever team happens to be named first.
+  const score = String(predText).match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/);
+  if (score) {
+    const a = +score[1];
+    const b = +score[2];
+    if (a === b) return 'draw';
+    return a > b ? first : other;
+  }
+  return null;
+}
+
+// Deterministic grade of a prediction against a FINISHED match: 'exact' | 'winner' | 'wrong' | null
+// (couldn't read the pick). Outcome decides hit/miss; an explicit scoreline that matches earns
+// "exact". Single source of truth for users (shown hit/miss) and agents (points weight exact).
+export function gradeFor(predText, match) {
+  const side = pickedSideFor(predText, match);
+  if (!side) return null;
+  const actual = match.hs > match.as ? 'home' : match.as > match.hs ? 'away' : 'draw';
+  if (side !== actual) return 'wrong';
+  const ps = String(predText).match(/\b(\d{1,2})\s*-\s*(\d{1,2})\b/);
+  if (!ps) return 'winner';
+  const pHi = Math.max(+ps[1], +ps[2]);
+  const pLo = Math.min(+ps[1], +ps[2]);
+  const aHi = Math.max(match.hs, match.as);
+  const aLo = Math.min(match.hs, match.as);
+  return pHi === aHi && pLo === aLo ? 'exact' : 'winner';
+}
+
+// One match, one key — an unordered normalised team pair plus date. Used to collapse DUPLICATE
+// settlements of the same match: a legacy row written by old code under a different prediction
+// phrasing, plus a fresh deterministic one, must count ONCE. Date guards the rare case of the same
+// two teams meeting twice (group + final).
+export function fixtureKey(home, away, date) {
+  return [normTeam(home), normTeam(away)].sort().join('|') + '@' + (date || '');
+}
+
+// The match a SETTLEMENT row refers to, as a fixtureKey, parsed from its score tail
+// (`… "<pred>" — <home> <hs>-<as> <away> on <date>.`). Anchored AFTER the prediction's closing
+// quote so an em-dash inside the pick can't throw the parse off. Null if the text isn't a settlement.
+export function settlementPair(text) {
+  const s = String(text || '');
+  const q = s.match(/"([^"]*)"/);
+  const tail = q ? s.slice(s.indexOf(q[0]) + q[0].length) : s;
+  const m = tail.match(/(.+?)\s+(\d+)\s*-\s*(\d+)\s+(.+?)\s+on\s+(\d{4}-\d{2}-\d{2})/);
+  if (!m) return null;
+  return fixtureKey(m[1].replace(/^\s*[—–-]\s*/, ''), m[4], m[5]);
+}
+
 // Statements that are NOT a single-match winner/draw call and must never be settled by one finished
 // match: tournament-outcome and group-advancement claims ("X will win the World Cup", "X and Y will
 // advance from Group B", "top scorer", "reach the final"). These resolve only from final standings the
@@ -105,7 +247,7 @@ export function regradeFromText(text) {
   const home = m[1].replace(/^\s*[—–-]\s*/, '').trim(), hs = +m[2], as = +m[3], away = m[4].trim();
   const pred = (quoted ? quoted[1] : s).toLowerCase();
   const actual = hs > as ? 'home' : as > hs ? 'away' : 'draw';
-  const drawCall = /\b(draw|tie|tied|level|all square|stalemate|deadlock|goalless|share the (spoils|points)|split the points|points apiece|honours? even)\b/.test(pred);
+  const drawCall = DRAW_RE.test(pred);
   const predWinner = drawCall ? 'draw' : TEAM_OF(pred, home, away);
   if (!predWinner) return null; // can't identify the call — let the caller fall back
   if (predWinner !== actual) return 'wrong';
@@ -173,11 +315,25 @@ export function trustLetter(points, streak = 0) {
 }
 
 export function computeAgentScore(entries = []) {
-  const settled = entries
-    .filter((e) => e?.source === 'settlement')
-    .map((e) => ({ at: e.at || '', grade: gradeOf(e) }))
-    .filter((e) => e.grade)
-    .sort((a, b) => String(a.at).localeCompare(String(b.at))); // oldest → newest
+  // Collapse duplicate settlements of the same match to a single grade (latest wins), so a model's
+  // points can't be inflated or dented twice for one fixture. Rows whose match can't be parsed are
+  // kept individually.
+  const byPair = new Map();
+  const loose = [];
+  for (const e of entries) {
+    if (e?.source !== 'settlement') continue;
+    const grade = gradeOf(e);
+    if (!grade) continue;
+    const at = e.at || '';
+    const key = settlementPair(e.text);
+    if (!key) {
+      loose.push({ at, grade });
+      continue;
+    }
+    const prev = byPair.get(key);
+    if (!prev || String(at) >= String(prev.at)) byPair.set(key, { at, grade });
+  }
+  const settled = [...byPair.values(), ...loose].sort((a, b) => String(a.at).localeCompare(String(b.at))); // oldest → newest
   let points = POINTS_START;
   let hits = 0;
   let misses = 0;
@@ -196,75 +352,6 @@ export function computeAgentScore(entries = []) {
   return { points, grade: trustLetter(points, streak), streak, settled: settled.length, hits, misses, exact };
 }
 
-const JUDGE_SYSTEM =
-  'You are a strict settler of football predictions for World Cup 2026. You get FINISHED matches ' +
-  '(with kickoff times) and stored statements (which may start with "AGENT PREDICTED:" or "USER PREDICTED:"). Decide which statements ' +
-  'are now settled by these specific finished matches.\n' +
-  'A prediction is judged on the OUTCOME (which side won, or a draw), NOT on guessing the exact score. ' +
-  'Calling the right winner is a hit even if the scoreline is off — "Japan to win 2-0" when Japan win 4-0 is still a HIT.\n' +
-  'Rules:\n' +
-  '- verdict "hit": the statement called the correct outcome of one listed match — the winning side, or ' +
-  'a draw — AND was stored BEFORE that match kicked off.\n' +
-  '- verdict "miss": the statement called a winner or draw for one listed match and got the outcome ' +
-  'wrong (the other side won, or it was a draw they did not call), stored before kickoff.\n' +
-  '- anything else — future or unlisted matches, whole-tournament calls (e.g. "X will win the World Cup"), ' +
-  'vague opinions, statements stored after kickoff — is NOT settled: leave it out entirely.\n' +
-  'Also return a "grade" scoring how precise a HIT was (for a miss, always "wrong"):\n' +
-  '- "exact": correct outcome AND the statement gave an explicit final scoreline that exactly matches the result.\n' +
-  '- "winner": correct outcome but no exact scoreline match (no score given, or a different score).\n' +
-  '- "wrong": the outcome was wrong (always pair this with verdict "miss").\n' +
-  'Respond with ONLY a JSON array, no prose, no code fences: ' +
-  '[{"c": <statement index>, "r": <match index>, "verdict": "hit"|"miss", "grade": "exact"|"winner"|"wrong", "reason": "<one short sentence>"}]. ' +
-  'Empty array if nothing settles. Be conservative: when in doubt, leave it out.';
-
-export async function judgeSettlements({ candidates, results }) {
-  const user = JSON.stringify({
-    finished_matches: results.map((m, i) => ({
-      i,
-      text: resultText(m),
-      kickoff: m.kickoff || `${m.date}T00:00:00Z`,
-    })),
-    statements: candidates.map((c, i) => ({ i, text: c.text, stored_at: c.at || null })),
-  });
-  let raw;
-  try {
-    raw = await llmChat(
-      [
-        { role: 'system', content: JUDGE_SYSTEM },
-        { role: 'user', content: user },
-      ],
-      { maxTokens: 700, model: SETTLE_MODEL() }
-    );
-  } catch {
-    return [];
-  }
-  try {
-    const cleaned = raw.replace(/^```(?:json)?/m, '').replace(/```\s*$/m, '').trim();
-    const arr = JSON.parse(cleaned.slice(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1));
-    if (!Array.isArray(arr)) return [];
-    return arr
-      .filter(
-        (x) =>
-          x &&
-          Number.isInteger(x.c) &&
-          Number.isInteger(x.r) &&
-          candidates[x.c] &&
-          results[x.r] &&
-          (x.verdict === 'hit' || x.verdict === 'miss')
-      )
-      .map((x) => {
-        // Normalise grade so it always agrees with the verdict: a miss is always "wrong", and a
-        // hit defaults to "winner" unless the model explicitly graded an exact scoreline.
-        let grade = x.grade;
-        if (x.verdict === 'miss') grade = 'wrong';
-        else if (grade !== 'exact' && grade !== 'winner') grade = 'winner';
-        return { ...x, grade };
-      });
-  } catch {
-    return [];
-  }
-}
-
 // Settle one user. Writes each settlement to their Walrus namespace and the mirror, then
 // queues a dossier rebuild so the track record reflects reality without a user turn.
 export const matchKey = (m) => `${m.home}|${m.away}|${m.date}`;
@@ -274,73 +361,73 @@ export async function settleUser({ memwal, ns, entries, results, state, appendLo
   // A position (this user, this match) settles once, ever. Statements about a match the
   // user is already settled on (later restatements, post-match banter) never re-settle it.
   const doneMatches = new Set((state.settledMatches || {})[ns] || []);
-  results = results.filter((m) => !doneMatches.has(matchKey(m)));
-  const candidates = entries
-    .filter((e) => e && e.text && !e.source && !settledHashes.has(hashOf(e.text)) && !isUnsettleableCall(e.text))
-    .slice(0, 30);
-  if (!candidates.length || !results.length) return [];
-
-  const judged = (await judgeSettlements({ candidates, results: results.slice(0, 25) })).filter((j) => {
-    // Deterministic "stored before kickoff" gate. The judge is TOLD to drop post-kickoff statements,
-    // but it's an LLM and sometimes settles a hindsight call ("Spain won 4-0" typed after the final
-    // whistle) as a hit. When the match has a real kickoff TIME (not just a date), enforce it with the
-    // clock: a statement stamped at/after kickoff can never settle that match. If only a date is known,
-    // trust the judge rather than risk rejecting a legitimate same-day pre-match pick.
-    const m = results[j.r];
-    const k = m && m.kickoff && /T\d\d:\d\d/.test(String(m.kickoff)) ? Date.parse(m.kickoff) : NaN;
-    const at = candidates[j.c]?.at ? Date.parse(candidates[j.c].at) : NaN;
-    if (Number.isNaN(k) || Number.isNaN(at)) return true;
-    return at < k;
-  });
-  // One position = one predictor x one match, and it settles ONCE. A user may restate or
-  // CHANGE their call across turns (each statement is its own permanent memory), but only a
-  // single verdict per match is written — taken from the LATEST pick stored before kickoff.
-  // So "France beats Argentina... actually, Argentina" is one entry judged on Argentina, never
-  // two rows with an unmatched W/L. The older statement is still marked settled (below) so it
-  // can never spawn its own verdict. Only same-match picks collapse here: France-vs-Argentina
-  // and France-vs-Senegal are different matches (different result index j.r) and stay separate.
-  const byMatch = new Map();
-  for (const j of judged) {
-    (state.settled[ns] ||= []).push(hashOf(candidates[j.c].text));
-    const prev = byMatch.get(j.r);
-    if (!prev || String(candidates[j.c].at || '') >= String(candidates[prev.c].at || '')) {
-      byMatch.set(j.r, j);
+  // "Already settled" derived from BOTH the state file AND the existing settlement ROWS, so a match
+  // settled by an older code version (which never populated settledMatches) is still never settled
+  // again under a different prediction phrasing. This is what prevents duplicate verdict rows.
+  const doneKeys = new Set();
+  for (const mk of doneMatches) {
+    const p = String(mk).split('|'); // home|away|date
+    if (p.length >= 3) doneKeys.add(fixtureKey(p[0], p[1], p[2]));
+  }
+  for (const e of entries) {
+    if (e?.source === 'settlement') {
+      const key = settlementPair(e.text);
+      if (key) doneKeys.add(key);
     }
   }
-  if (judged.length) saveSettleState(state);
-  const made = [];
-  for (const j of byMatch.values()) {
-    const cand = candidates[j.c];
-    const match = results[j.r];
-    let prefixText = 'they said';
-    if (/^AGENT\s+PREDICTED:?/i.test(cand.text)) {
-      prefixText = 'AGENT PREDICTED';
-    } else if (/^USER\s+PREDICTED:?/i.test(cand.text)) {
-      prefixText = 'USER PREDICTED';
-    }
+  const avail = results.filter(
+    (m) => m.hs != null && m.as != null && !doneMatches.has(matchKey(m)) && !doneKeys.has(fixtureKey(m.home, m.away, m.date))
+  );
+  const candidates = entries
+    .filter((e) => e && e.text && !e.source && !settledHashes.has(hashOf(e.text)) && !isUnsettleableCall(e.text))
+    .slice(0, 80);
+  if (!candidates.length || !avail.length) return [];
 
-    const cleanCandText = cand.text.replace(/^(AGENT|USER)\s+PREDICTED:?\s*/i, '');
-    const tail = `${match.home} ${match.hs}-${match.as} ${match.away} on ${match.date}`;
-    // Win/loss and grade are computed DETERMINISTICALLY from the final score, never from the LLM
-    // judge — which mis-graded ~29% of calls (e.g. a correct winner with the wrong scoreline marked
-    // a MISS, teaching agents to stop committing to scorelines). The judge's only job is matching a
-    // statement to a finished match that was stored before kickoff; the scoreboard itself is math.
-    const rg = regradeFromText(`"${cleanCandText}" — ${tail}.`);
-    const grade = rg || j.grade || (j.verdict === 'hit' ? 'winner' : 'wrong');
+  // DETERMINISTIC settlement — no LLM. Match each prediction to a finished match by TEAM PAIR,
+  // enforce "stored before kickoff" on the clock, and grade from the final score. One position =
+  // one predictor x one match, settled ONCE from the LATEST pre-kickoff pick — so a user who
+  // CHANGES their call ("France... actually Argentina") is judged on the last pick, never twice.
+  // Distinct matches that share a team (Argentina vs Austria vs Argentina vs Algeria) stay
+  // separate because the pair, not a single team, is the key.
+  const byMatch = new Map(); // matchKey -> { cand, match, clean, grade }
+  let dirty = false;
+  for (const cand of candidates) {
+    const clean = cand.text.replace(/^(AGENT|USER)\s+PREDICTED:?\s*/i, '');
+    const match = findResultForPrediction(clean, avail);
+    if (!match) continue;
+    // Stored-before-kickoff gate. With a real kickoff TIME, a statement stamped at/after it can
+    // never settle that match (no hindsight). With only a date, trust the pick.
+    const k = match.kickoff && /T\d\d:\d\d/.test(String(match.kickoff)) ? Date.parse(match.kickoff) : NaN;
+    const at = cand.at ? Date.parse(cand.at) : NaN;
+    if (!Number.isNaN(k) && !Number.isNaN(at) && at >= k) continue;
+    const grade = gradeFor(clean, match);
+    if (!grade) continue; // couldn't read which side they picked — defer, never guess
+    // Accounted for: this statement can never spawn a second verdict, even if an older restatement
+    // loses the latest-pick race below.
+    (state.settled[ns] ||= []).push(hashOf(cand.text));
+    dirty = true;
+    const mk = matchKey(match);
+    const prev = byMatch.get(mk);
+    if (!prev || String(cand.at || '') >= String(prev.cand.at || '')) byMatch.set(mk, { cand, match, clean, grade });
+  }
+  if (dirty) saveSettleState(state);
+  if (!byMatch.size) return [];
+
+  const made = [];
+  for (const { cand, match, clean, grade } of byMatch.values()) {
+    let prefixText = 'they said';
+    if (/^AGENT\s+PREDICTED:?/i.test(cand.text)) prefixText = 'AGENT PREDICTED';
+    else if (/^USER\s+PREDICTED:?/i.test(cand.text)) prefixText = 'USER PREDICTED';
     const verdict = grade === 'wrong' ? 'miss' : 'hit';
-    // A self-explanatory reason so the row teaches the rule on sight and on recall, instead of an
-    // LLM line that could contradict the deterministic grade.
-    const reason = rg
-      ? (grade === 'exact'
-          ? 'Exact scoreline — nailed it.'
-          : grade === 'winner'
-            ? 'Right winner — a hit even if the scoreline differed.'
-            : 'Wrong side called.')
-      : (j.reason || '');
-    const text =
-      `SETTLED ${verdict.toUpperCase()}: ${prefixText} "${cleanCandText}" — ` +
-      `${tail}.` +
-      (reason ? ` ${reason}` : '');
+    const tail = `${match.home} ${match.hs}-${match.as} ${match.away} on ${match.date}`;
+    // A self-explanatory reason so the row teaches the rule on sight and on recall.
+    const reason =
+      grade === 'exact'
+        ? 'Exact scoreline — nailed it.'
+        : grade === 'winner'
+          ? 'Right winner — a hit even if the scoreline differed.'
+          : 'Wrong side called.';
+    const text = `SETTLED ${verdict.toUpperCase()}: ${prefixText} "${clean}" — ${tail}. ${reason}`;
     const at = new Date().toISOString();
     if (tierEnabled()) tierWrite(ns, text, { type: 'calibration', at }).catch(() => {});
     try {
