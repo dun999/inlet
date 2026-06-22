@@ -481,7 +481,14 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
     memories_used: used.map((r) => ({ text: r.text, blob_id: r.blob_id, distance: r.distance })),
     spotlight_used: spot.used,
     stored: null,
-    store_pending: Boolean(toStore) || fallbackQueued,
+    // `store_pending` is a DEFINITE durable write (the model tagged a concrete memory) — the
+    // optimistic mirror row exists already, so the UI can confidently track it to "Saved".
+    // `store_extracting` is SPECULATIVE: a background extraction is *deciding* whether this casual
+    // turn contains anything worth keeping. It often stores nothing (e.g. "gm", "i'm ready to win"),
+    // so the UI must NOT promise a save — it watches for a row and quietly drops the note if none
+    // appears, instead of hanging on "Queued for Walrus…" forever.
+    store_pending: Boolean(toStore),
+    store_extracting: !toStore && fallbackQueued,
     // Exact timestamp the background write will carry in the mirror, so the UI can link
     // THIS turn's blob once it lands — not whichever memory happens to be newest.
     stored_at: toStore || fallbackQueued ? at : null,

@@ -491,10 +491,15 @@
         sv.innerHTML = '📌 ' + esc(a.label) + (a.blob_id ? ' · on Walrus · ' + blobChip(a.blob_id) : ' · saving to Walrus…');
       }
       if (out.stored && out.stored.blob_id) { const sv = addSaved(userNode, ''); sv.innerHTML = 'Saved to Walrus · ' + blobChip(out.stored.blob_id); }
-      else if (out.store_pending) {
-        // The durable Walrus write runs in the background; the backend now reports its real state
-        // (queued -> writing -> finalizing -> stored), so the note self-updates as the blob lands.
-        // The ↻ button forces an immediate re-check; the chat session stays exactly as is.
+      else if (out.store_pending || out.store_extracting) {
+        // Two cases:
+        //  - store_pending (DEFINITE): the model tagged a concrete memory; an optimistic mirror row
+        //    already exists, so we show "Queued for Walrus…" and track it to "Saved".
+        //  - store_extracting (SPECULATIVE): a background pass is deciding whether this casual turn holds
+        //    anything worth keeping. It often stores NOTHING ("gm", "i'm ready to win"), so we stay silent
+        //    until a row actually appears — and if none does, we drop the note instead of hanging on
+        //    "Queued for Walrus…" forever (the old bug).
+        const speculative = !out.store_pending && out.store_extracting;
         const savedNote = addSaved(userNode, '');
         const statusText = document.createElement('span');
         const reBtn = document.createElement('button');
@@ -505,8 +510,9 @@
           uploaded: 'Finalizing on Walrus… ', pending: 'Queued for Walrus — retrying in the background. ',
           failed: 'Queued for Walrus — retrying in the background. ',
         };
-        statusText.textContent = LABEL.queued;
-        let done = false;
+        statusText.textContent = speculative ? '' : LABEL.queued;
+        if (speculative) reBtn.style.display = 'none';
+        let done = false, everSaw = false;
         // Find THIS turn's row by the exact timestamp the write carries; update the label from its
         // live status, and swap in the receipt once the blob id appears.
         const poll = async () => {
@@ -515,8 +521,12 @@
             const mine = out.stored_at
               ? (mm.memories || []).find(function (m) { return m.at === out.stored_at; })
               : (mm.memories || [])[0];
-            if (mine && mine.blob_id) { savedNote.innerHTML = 'Saved to Walrus · ' + blobChip(mine.blob_id); refreshMemory(); renderProfile(); return true; }
-            if (mine && LABEL[mine.status]) statusText.textContent = LABEL[mine.status];
+            if (mine) {
+              everSaw = true;
+              if (speculative) reBtn.style.display = '';
+              if (mine.blob_id) { savedNote.innerHTML = 'Saved to Walrus · ' + blobChip(mine.blob_id); refreshMemory(); renderProfile(); return true; }
+              statusText.textContent = LABEL[mine.status] || LABEL.queued;
+            }
           } catch (e) { /* keep the note as is */ }
           return false;
         };
@@ -526,7 +536,10 @@
           tries += 1;
           refreshMemory(); renderProfile();
           if (await poll()) { done = true; return; }
-          if (tries < 50) setTimeout(tick, 4000); // ~3min of live polling; the row persists in the panel after
+          // Keep polling while a row is in flight; give a speculative turn a short window to produce one.
+          const limit = everSaw ? 40 : 8;
+          if (tries < limit) setTimeout(tick, 4000);
+          else if (!everSaw) { savedNote.remove(); done = true; } // nothing was saved — clear the note
         };
         reBtn.addEventListener('click', async () => {
           if (done || reBtn.disabled) return;
@@ -536,7 +549,7 @@
           const landed = await poll();
           if (landed) { done = true; } else { if (statusText.textContent === 'Checking… ') statusText.textContent = prev; reBtn.disabled = false; }
         });
-        setTimeout(tick, 3000);
+        setTimeout(tick, speculative ? 4000 : 3000);
       }
       refreshMemory(); renderProfile();
     } catch (e) {
