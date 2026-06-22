@@ -79,48 +79,67 @@ async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders
   return content;
 }
 
-// Primary provider with an automatic fallback to a second one (e.g. OpenRouter) when the
-// primary call fails or returns nothing — so a flaky upstream model never takes the agent
-// down. The fallback provider is configured entirely via FALLBACK_LLM_* env vars; secrets
-// live only in the VPS .env, never in the repo.
-// `noFallback` keeps the answer honest when the CALLER cares which specific model replied (the
-// named model-agents): a failed `claude-opus-4-6` must not be silently answered by deepseek.
-export async function llmChat(messages, { maxTokens = 1024, model, timeoutMs, noFallback = false, apiKey, baseUrl, fallback } = {}) {
+// Primary provider with a fallback CHAIN, so a flaky upstream never takes the agent down. Tried
+// in order, each tier only if the previous one failed:
+//   1. the requested model (primary);
+//   2. an optional per-call `fallback` (e.g. the dossier's opus-4-7 -> opus-4-6 on the same key);
+//   3. a cross-MODEL fallback on the SAME provider (LLM_SWIFT_FALLBACK_MODEL on the swiftrouter
+//      base + broad key) — stays up when only the Claude/GPT upstreams are 502 but swiftrouter is
+//      otherwise fine (the exact outage we hit: Claude and GPT both 502, kimi/deepseek fine);
+//   4. a cross-PROVIDER emergency (FALLBACK_LLM_*, e.g. OpenRouter deepseek) — stays up when the
+//      whole primary provider is down.
+// Secrets live only in the VPS .env, never in the repo. `noFallback` keeps the answer honest when
+// the CALLER cares which specific model replied (the named model-agents): a failed
+// `claude-opus-4-6` must never be silently answered by a different model.
+// `swiftFallback: false` skips tier 3 (the kimi cross-model tier) for a specific caller. The chat
+// roast prompt makes a reasoning model like kimi narrate its working and quote the system prompt,
+// which the chat leak-guard then has to scrub to a safe line — so chat is better served falling
+// straight to the clean general emergency model. Structured callers (dossier, panel, digest) keep
+// the kimi tier, where its output is clean.
+export async function llmChat(messages, { maxTokens = 1024, model, timeoutMs, noFallback = false, apiKey, baseUrl, fallback, swiftFallback = true } = {}) {
   const primaryBase = baseUrl || process.env.LLM_BASE_URL || 'https://api.openai.com/v1';
   const primaryModel = model || process.env.LLM_MODEL || 'gpt-4o-mini';
   const primaryKey = apiKey || process.env.LLM_API_KEY;
-  try {
-    return await llmCallOnce({ base: primaryBase, key: primaryKey, model: primaryModel, messages, maxTokens, timeoutMs });
-  } catch (primaryErr) {
-    if (noFallback) throw primaryErr;
-    // An explicit per-call fallback (e.g. the dossier's claude-opus-4-7 -> claude-opus-4-6 on the
-    // SAME key/base) takes precedence over the global env-configured fallback provider.
+
+  const attempts = [{ base: primaryBase, key: primaryKey, model: primaryModel }];
+  if (!noFallback) {
     if (fallback && fallback.model) {
-      console.error(`[llm] primary call failed (${primaryErr.message}); explicit fallback to ${fallback.model}`);
-      try {
-        return await llmCallOnce({
-          base: fallback.baseUrl || primaryBase,
-          key: fallback.apiKey || primaryKey,
-          model: fallback.model, messages, maxTokens, timeoutMs,
-        });
-      } catch (fbErr) {
-        throw new Error(`primary and explicit fallback both failed: ${primaryErr.message} | ${fbErr.message}`);
-      }
+      attempts.push({ base: fallback.baseUrl || primaryBase, key: fallback.apiKey || primaryKey, model: fallback.model });
     }
-    const fbBase = process.env.FALLBACK_LLM_BASE_URL;
-    const fbKey = process.env.FALLBACK_LLM_API_KEY;
-    const fbModel = process.env.FALLBACK_LLM_MODEL;
-    if (!fbBase || !fbKey || !fbModel) throw primaryErr;
-    console.error(`[llm] primary call failed (${primaryErr.message}); falling back to ${fbModel}`);
-    try {
-      return await llmCallOnce({
-        base: fbBase, key: fbKey, model: fbModel, messages, maxTokens, timeoutMs,
+    if (swiftFallback && process.env.LLM_SWIFT_FALLBACK_MODEL) {
+      attempts.push({
+        base: process.env.LLM_BASE_URL || primaryBase,
+        key: process.env.LLM_API_KEY || primaryKey,
+        model: process.env.LLM_SWIFT_FALLBACK_MODEL,
+      });
+    }
+    if (process.env.FALLBACK_LLM_BASE_URL && process.env.FALLBACK_LLM_API_KEY && process.env.FALLBACK_LLM_MODEL) {
+      attempts.push({
+        base: process.env.FALLBACK_LLM_BASE_URL,
+        key: process.env.FALLBACK_LLM_API_KEY,
+        model: process.env.FALLBACK_LLM_MODEL,
         extraHeaders: { 'HTTP-Referer': 'https://inlet.firdanrifaldi.com', 'X-Title': 'Inlet' },
       });
-    } catch (fallbackErr) {
-      throw new Error(`primary and fallback LLM both failed: ${primaryErr.message} | ${fallbackErr.message}`);
     }
   }
+
+  // Drop identical tiers so we never retry the exact same base+key+model (e.g. a swift fallback
+  // that equals the primary).
+  const seen = new Set();
+  const chain = attempts.filter((a) => { const k = `${a.base}|${a.key}|${a.model}`; if (seen.has(k)) return false; seen.add(k); return true; });
+
+  let lastErr;
+  for (let i = 0; i < chain.length; i++) {
+    const a = chain[i];
+    try {
+      return await llmCallOnce({ base: a.base, key: a.key, model: a.model, messages, maxTokens, timeoutMs, extraHeaders: a.extraHeaders });
+    } catch (e) {
+      lastErr = e;
+      const next = chain[i + 1];
+      if (next) console.error(`[llm] ${a.model} failed (${String(e?.message || e).slice(0, 100)}); falling back to ${next.model}`);
+    }
+  }
+  throw new Error(`all LLM attempts failed: ${String(lastErr?.message || lastErr)}`);
 }
 
 // Two genuinely separate agents with distinct personas and their own LLM turn. They run as a

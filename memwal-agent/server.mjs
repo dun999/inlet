@@ -460,7 +460,10 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   // The user-facing chat runs on its OWN key (LLM_CHAT_API_KEY, a Sonnet-tier plan) so it can be
   // scaled/scoped separately from the broad key that powers the dossier and the model-agents. Model
   // defaults to LLM_MODEL (Sonnet); falls back to the shared key if no chat key is set.
-  let raw = stripReasoning(await llmChat(messages, { apiKey: process.env.LLM_CHAT_API_KEY || process.env.LLM_API_KEY }));
+  // swiftFallback:false — when the Claude chat model is down, fall straight to the clean general
+  // emergency model. The kimi cross-model tier narrates its reasoning on this roast prompt (tripping
+  // the leak guard into a glitch line), so it is reserved for the structured callers (dossier, etc).
+  let raw = stripReasoning(await llmChat(messages, { apiKey: process.env.LLM_CHAT_API_KEY || process.env.LLM_API_KEY, swiftFallback: false }));
   latency.llm_ms = msSince(llmStart);
   // Guard: if the model leaked its chain-of-thought as PROSE (no <think> tags left to strip) —
   // quoting the "Lesson N" / "the MEMORY line" / "Required Text" system-prompt tells — never show
