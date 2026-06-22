@@ -13,6 +13,7 @@ import {
   llmChat,
   buildChatSystemPrompt,
   summarizeDigest,
+  stripReasoning,
 } from './lib.mjs';
 import {
   RESULTS_NS,
@@ -312,6 +313,14 @@ function curateRecall(results, max = 8) {
 // memories AND the shared results feed in parallel, ground the LLM on both, answer,
 // then persist the new fact and rebuild the dossier in the background.
 // ---------------------------------------------------------------------------
+// SECURITY: literal phrases that only exist in the chat SYSTEM PROMPT (the "Lesson N" feedback
+// blocks, the MEMORY control-line spec, the meme rules). If a reply contains one, the model dumped
+// its own scratchpad / chain-of-thought instead of answering — that must never be shown to the user
+// or persisted to Walrus. High-precision on purpose: these strings don't occur in genuine banter.
+// (The legitimate "MEMORY: <fact>" control line is matched and sliced off BEFORE this guard runs.)
+const PROMPT_LEAK_RE = /\bLesson\s*\d|\bAccording to Lesson\b|\bthe MEMORY line\b|\bappend (?:the )?MEMORY\b|\bRequired Text\b|\byour response MUST\b|\bMUST start with the exact text\b|\bthe meme must\b|\bMEMORY:\s*</i;
+const SAFE_GLITCH_REPLY = 'ngl my brain glitched for a sec there — run that by me again?';
+
 async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   const totalStart = performance.now();
   const latency = {};
@@ -451,8 +460,13 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   // The user-facing chat runs on its OWN key (LLM_CHAT_API_KEY, a Sonnet-tier plan) so it can be
   // scaled/scoped separately from the broad key that powers the dossier and the model-agents. Model
   // defaults to LLM_MODEL (Sonnet); falls back to the shared key if no chat key is set.
-  const raw = await llmChat(messages, { apiKey: process.env.LLM_CHAT_API_KEY || process.env.LLM_API_KEY });
+  let raw = stripReasoning(await llmChat(messages, { apiKey: process.env.LLM_CHAT_API_KEY || process.env.LLM_API_KEY }));
   latency.llm_ms = msSince(llmStart);
+  // Guard: if the model leaked its chain-of-thought as PROSE (no <think> tags left to strip) —
+  // quoting the "Lesson N" / "the MEMORY line" / "Required Text" system-prompt tells — never show
+  // or store any of it. Swap the whole reply for a safe in-voice line. The user's own memory is
+  // still captured below: the fallback extractor reads THEIR message, not this reply.
+  if (PROMPT_LEAK_RE.test(raw)) raw = SAFE_GLITCH_REPLY;
 
   // The model appends one control line: "MEMORY: <clean statement | NONE>" (stored on Walrus,
   // never shown in chat). The witty/sarcastic callback lives in the reply itself.
@@ -462,8 +476,11 @@ async function chatTurn({ handle, message, history = [], pullReceiptBlobId }) {
   const memoryMatch = raw.match(/(^|\n)\s*MEMORY:\s*([\s\S]*)$/i);
   if (memoryMatch) {
     reply = raw.slice(0, memoryMatch.index);
-    const ex = (memoryMatch[2] || '').trim();
+    // One clean fact only: keep the FIRST line after the marker and cap length, so a malformed
+    // model can never spill a multi-paragraph scratchpad after "MEMORY:" onto Walrus.
+    const ex = (memoryMatch[2] || '').trim().split('\n')[0].trim().slice(0, 280);
     toStore = ex && !/^NONE[.!?,\s;:)]*$/i.test(ex) ? ex : null;
+    if (toStore && PROMPT_LEAK_RE.test(toStore)) toStore = null; // never persist a prompt echo
     // A user's namespace records only what the USER said or predicted. The oracle often volunteers
     // its own match calls and tags them "AGENT PREDICTED:"; storing those here pollutes a new user's
     // history and — once settled — their win/loss record with predictions they never made. inlet's
@@ -1229,9 +1246,12 @@ app.post('/api/keys/mint', rateLimit, (req, res) => {
   });
 });
 
-// Batch-save memories into the authorized namespace. Off-topic lines are rejected (not stored);
-// accepted lines hit the hot tier immediately (instant recall) and queue for the durable Walrus
-// write. Returns a job id to poll — durable mainnet writes are slow and run one at a time.
+// Batch-save memories into the authorized namespace. Off-topic lines are rejected (not stored).
+// These are FIRST-CLASS user memories — written with NO `source`, exactly like the web/Telegram
+// chat path — so a prediction saved here from the CLI/Claude Code/any agent is settled, counted on
+// the Record tab, and shown in history under the same handle on the website. One namespace per
+// handle, one pipeline, every surface: the entry point never changes where the data lands.
+// Returns a job id to poll; durable mainnet writes are slow and run one at a time.
 app.post('/api/agent/remember', agentAuth, (req, res) => {
   const ns = req.agentNs;
   let { memories } = req.body || {};
@@ -1253,9 +1273,11 @@ app.post('/api/agent/remember', agentAuth, (req, res) => {
   let jobId = null;
   if (accepted.length) {
     const at = new Date().toISOString();
-    // Hot tier now → recallable on the next turn even before the durable write lands.
-    if (tierEnabled()) for (const t of accepted) tierWrite(ns, t, { at, source: 'agent-api' }).catch(() => {});
-    jobId = writeQueue.enqueue(ns, accepted, { source: 'agent-api', at });
+    // Hot tier now → recallable on the next turn even before the durable write lands. No `source`:
+    // the settler only grades source-less entries (settle.mjs candidate filter), so omitting it is
+    // exactly what puts an agent/CLI pick on the same record and history as a website pick.
+    if (tierEnabled()) for (const t of accepted) tierWrite(ns, t, { at }).catch(() => {});
+    jobId = writeQueue.enqueue(ns, accepted, { at });
   }
   res.status(accepted.length ? 202 : 422).json({
     namespace: ns,

@@ -24,6 +24,23 @@ export function nsFor(handle) {
   );
 }
 
+// SECURITY/HYGIENE: strip a model's chain-of-thought out of its text. Some models wrap thinking in
+// <think>…</think> (also <thinking>/<reasoning>/<thought>/<scratchpad>) inside `content`; others
+// leave a tag dangling when the response is truncated. That thinking can quote the system prompt
+// verbatim, so it must never reach a chat bubble or a Walrus blob. Returns the text with any such
+// block removed.
+export function stripReasoning(text) {
+  let t = String(text || '');
+  // Paired blocks anywhere in the text.
+  t = t.replace(/<\s*(think|thinking|reasoning|thought|scratchpad)\s*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '');
+  // A dangling opener with no closer (truncated mid-thought) — drop from the tag to the end.
+  t = t.replace(/<\s*(think|thinking|reasoning|thought|scratchpad)\s*>[\s\S]*$/i, '');
+  // A dangling closer with no opener — drop the thinking preamble up to and including it.
+  const close = t.match(/<\s*\/\s*(think|thinking|reasoning|thought|scratchpad)\s*>/i);
+  if (close) t = t.slice(close.index + close[0].length);
+  return t.trim();
+}
+
 // One OpenAI-compatible chat-completions call against a given provider. `timeoutMs` aborts a
 // hung request (some swiftrouter models — opus, deepseek-r1 — are slow); 0/undefined = no limit.
 async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders, timeoutMs }) {
@@ -51,10 +68,14 @@ async function llmCallOnce({ base, key, model, messages, maxTokens, extraHeaders
   if (!res.ok) throw new Error(`LLM ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
   const msg = data?.choices?.[0]?.message || {};
-  // Some reasoning models (e.g. DeepSearch via OpenRouter) leave `content` empty and put the
-  // answer in `reasoning`/`reasoning_content` — fall back to those so we still get text.
-  const content = (msg.content || msg.reasoning_content || msg.reasoning || '').trim();
-  if (!content) throw new Error('LLM returned an empty response');
+  // SECURITY: never surface a model's chain-of-thought as the answer. Reasoning models may leave
+  // `content` empty and put their THINKING in `reasoning`/`reasoning_content`, or inline it in
+  // `content` as <think>…</think>. That thinking can quote the system prompt verbatim, and because
+  // chat replies are persisted to Walrus mainnet, returning it leaks the prompt permanently. So we
+  // strip <think> blocks and treat an empty `content` as a FAILED call (throw → the caller's
+  // fallback model / retry yields a real reply) rather than returning the raw `reasoning` field.
+  const content = stripReasoning(msg.content || '');
+  if (!content) throw new Error('LLM returned no answer content');
   return content;
 }
 
